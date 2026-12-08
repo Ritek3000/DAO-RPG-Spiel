@@ -7,6 +7,7 @@ namespace DAO.Rules
     public enum Reach { Kurz, Mittel, Hoch, Fern }
     /// <summary>Waffenarten im Fernkampf, Quelle: fernkampf.md</summary>
     public enum RangedKind { Keine, Wurf, Schleuder, Schuss, Feuer }
+    public enum Posture { Stehen, Hocke, Liegen }
 
     /// <summary>Quelle: spielregeln/kampf_bewegung/schaden_wunden.md</summary>
     public sealed class WoundTrack
@@ -155,6 +156,8 @@ namespace DAO.Rules
         public bool Loaded;                 // Schleuder-, Schuss- und Feuerwaffen
         public bool Aimed;                  // Vorteil durch Zielen für den nächsten Schuss
         public bool MayStep;                // freier Schritt nach der Abwehr
+        public Cell LastMove;               // Versatz durch die letzte Handlung, (0,0) = stand dabei
+        public Posture Posture;
 
         public bool Able => !Wounds.Incapacitated;
         public bool IsCreature => FixedAttack.HasValue;
@@ -175,5 +178,6 @@ namespace DAO.Rules
         public int RangedDodgeValue => FixedDodge ?? Intuition + Evasion;
         public int HandlingValue => Dexterity + SleightOfHand;   // laden und ziehen
         public int AimValue => Will + RangedSkill;
+        public int PostureValue => Agility + Evasion;            // hocken, hinwerfen, aufstehen
     }
 }

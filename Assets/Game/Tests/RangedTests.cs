@@ -28,6 +28,13 @@ namespace DAO.Rules.Tests
             Name = "B", Side = Side.Gegner, Weapon = weapon ?? Weapon.Sword(), Position = at
         };
 
+        /// <summary>Das Ziel kam bei seiner letzten Handlung auf den Schützen zu: Bewegung ±0.</summary>
+        static Combatant Coming(Combatant unit)
+        {
+            unit.LastMove = new Cell(-1, 0);
+            return unit;
+        }
+
         static Battle Field(IDice dice, Combatant first, Combatant second, params string[] rows)
         {
             var battle = new Battle(new Grid(rows.Length > 0 ? rows : new[] { new string('.', 40) }), dice);
@@ -40,7 +47,7 @@ namespace DAO.Rules.Tests
         public void ShotComesFromTheSpotWithDistanceAndLight()
         {
             var archer = Archer(new Cell(0, 0));
-            var battle = Field(new FixedDice(), archer, Foe(new Cell(20, 0)));
+            var battle = Field(new FixedDice(), archer, Coming(Foe(new Cell(20, 0))));
             battle.SightPenalty = 1;
 
             var plan = battle.PlanAttack(archer, battle.Units[1]);
@@ -70,7 +77,7 @@ namespace DAO.Rules.Tests
         public void ShootingAfterRunningCostsOnePerMeterAfterTheFirst()
         {
             var archer = Archer(new Cell(0, 0));
-            var target = Foe(new Cell(8, 0));
+            var target = Coming(Foe(new Cell(8, 0)));
             // W20 2, zwei Nachteilswürfel, Waffenwürfel 7.
             var battle = Field(new FixedDice(2, 1, 1, 7), archer, target);
             Assert.AreEqual(0, battle.PlanAttack(archer, target, new Cell(1, 0)).Net(default), "Der erste Meter ist frei.");
@@ -126,7 +133,7 @@ namespace DAO.Rules.Tests
         public void CoverLowersTheShot()
         {
             var archer = Archer(new Cell(0, 0));
-            var battle = Field(new FixedDice(), archer, Foe(new Cell(4, 0)), "...o.");
+            var battle = Field(new FixedDice(), archer, Coming(Foe(new Cell(4, 0))), "...o.");
             Assert.AreEqual(-1, battle.PlanAttack(archer, battle.Units[1]).Net(default));
         }
 
@@ -166,7 +173,7 @@ namespace DAO.Rules.Tests
         public void AShotEmptiesTheBowAndTakesBlackDice()
         {
             var archer = Archer(new Cell(0, 0));
-            var target = Foe(new Cell(5, 0));
+            var target = Coming(Foe(new Cell(5, 0)));
             // W20 2, zwei schwarze W6 (4 und 3, zählen als Schaden), Waffenwürfel 7.
             var battle = Field(new FixedDice(2, 4, 3, 7), archer, target);
             var result = battle.Resolve(battle.PlanAttack(archer, target), new CombatDice { Black = 2 }, Reaction.None);
@@ -183,7 +190,7 @@ namespace DAO.Rules.Tests
         {
             var thrower = Archer(new Cell(0, 0));
             thrower.Weapon = Weapon.ThrowingAxe();
-            var target = Foe(new Cell(3, 0));
+            var target = Coming(Foe(new Cell(3, 0)));
             // W20 2, schwarzer W6 4 (zählt als Schaden), 2W4 Waffenschaden.
             var battle = Field(new FixedDice(2, 4, 3, 1), thrower, target);
             var plan = battle.PlanAttack(thrower, target);
@@ -247,7 +254,7 @@ namespace DAO.Rules.Tests
         public void AimingGivesOneAdvantageUntilTheShot()
         {
             var archer = Archer(new Cell(0, 0));
-            var target = Foe(new Cell(5, 0));
+            var target = Coming(Foe(new Cell(5, 0)));
             // Zielen: W20 3. Schuss: W20 2, Vorteilswürfel 1, Waffenwürfel 5.
             var battle = Field(new FixedDice(3, 2, 1, 5), archer, target);
             Assert.IsTrue(battle.Aim(archer));
@@ -425,7 +432,7 @@ namespace DAO.Rules.Tests
             var slinger = Foe(new Cell(0, 0), Weapon.Sling());
             slinger.Name = "Schleuderer";
             slinger.FixedAttack = 16;
-            var hero = Archer(new Cell(6, 0));
+            var hero = Coming(Archer(new Cell(6, 0)));
             hero.Name = "Held";
             // Treffer: W20 2, Waffenwürfel 8. Nachladen braucht keinen Wurf.
             var battle = Field(new FixedDice(2, 8), slinger, hero);
@@ -441,6 +448,93 @@ namespace DAO.Rules.Tests
                 StringAssert.DoesNotContain("VZ", line);
                 StringAssert.DoesNotContain("Schaden", line);
             }
+        }
+
+        [Test]
+        public void TargetMotionByDirection()
+        {
+            var line = new Cell(5, 0); // vom Schützen zum Ziel
+            Assert.AreEqual(2, CombatRules.TargetMotion(false, default, line), "Steht.");
+            Assert.AreEqual(0, CombatRules.TargetMotion(false, new Cell(-3, 0), line), "Auf den Schützen zu.");
+            Assert.AreEqual(0, CombatRules.TargetMotion(false, new Cell(3, 0), line), "Von ihm weg.");
+            Assert.AreEqual(0, CombatRules.TargetMotion(false, new Cell(2, 2), line), "Genau 45 Grad.");
+            Assert.AreEqual(-1, CombatRules.TargetMotion(false, new Cell(0, 3), line), "Quer.");
+            Assert.AreEqual(-1, CombatRules.TargetMotion(false, new Cell(1, 2), line), "Mehr quer als längs.");
+            Assert.AreEqual(0, CombatRules.TargetMotion(true, new Cell(0, 3), line), "Im Nahkampf.");
+        }
+
+        [Test]
+        public void TheLastActionDecidesHowTheTargetMoves()
+        {
+            var archer = Archer(new Cell(0, 1));
+            var target = Foe(new Cell(8, 1));
+            var row = new string('.', 20);
+            // W20 1 fürs Sammeln.
+            var battle = Field(new FixedDice(1), archer, target, row, row, row, row, row);
+            int Motion() => battle.PlanAttack(archer, target).TargetMotion;
+            Assert.AreEqual(2, Motion(), "Noch nicht gerührt.");
+
+            battle.Move(target, new Cell(8, 4));
+            Assert.AreEqual(-1, Motion(), "Quer gelaufen.");
+            battle.Collect(target);
+            Assert.AreEqual(2, Motion(), "Beim Sammeln steht er.");
+            battle.Move(target, new Cell(5, 4));
+            Assert.AreEqual(0, Motion(), "Auf den Schützen zu.");
+        }
+
+        [Test]
+        public void ATargetInMeleeGivesNeitherBonusNorPenalty()
+        {
+            var archer = Archer(new Cell(0, 0));
+            var target = Foe(new Cell(8, 0));
+            var friend = Foe(new Cell(9, 0));
+            friend.Side = Side.Helden;
+            var battle = Field(new FixedDice(), archer, target);
+            battle.Units.Add(friend);
+            Assert.AreEqual(0, battle.PlanAttack(archer, target).TargetMotion, "Kämpft mit einem Helden.");
+
+            friend.Position = new Cell(30, 0);
+            Assert.AreEqual(2, battle.PlanAttack(archer, target).TargetMotion);
+
+            archer.Position = new Cell(7, 0);
+            Assert.AreEqual(0, battle.PlanAttack(archer, target, archer.Position).TargetMotion,
+                "Das Schwert erreicht den Schützen.");
+            Assert.AreEqual(2, battle.PlanAttack(archer, target, new Cell(4, 0)).TargetMotion,
+                "Es zählt, wo der Schütze schießt.");
+        }
+
+        [Test]
+        public void MovingWhileLoadingCountsButTheFreeStepDoesNot()
+        {
+            var archer = Archer(new Cell(0, 0));
+            archer.Loaded = false;
+            var battle = Field(new FixedDice(), archer, Foe(new Cell(8, 0)));
+
+            battle.Load(archer, 0, new Cell(2, 0));
+            Assert.AreEqual(new Cell(2, 0), archer.LastMove);
+            battle.SwitchWeapon(archer, true);
+            Assert.AreEqual(default(Cell), archer.LastMove);
+
+            archer.MayStep = true;
+            battle.Step(archer, new Cell(3, 0));
+            Assert.AreEqual(default(Cell), archer.LastMove);
+        }
+
+        [Test]
+        public void SizeAndCoverChangeTheShot()
+        {
+            var archer = Archer(new Cell(0, 0));
+            var target = Coming(Foe(new Cell(4, 0)));
+            var battle = Field(new FixedDice(), archer, target, "...o.");
+            int Net() => battle.PlanAttack(archer, target).Net(default);
+
+            target.SizeClass = -2;
+            Assert.AreEqual(-3, Net(), "Zwei Klassen kleiner und halb verdeckt.");
+            archer.SizeClass = -1;
+            Assert.AreEqual(-2, Net(), "Es zählt der Unterschied.");
+            archer.SizeClass = 0;
+            target.SizeClass = 1;
+            Assert.AreEqual(0, Net(), "Größer, aber halb verdeckt.");
         }
     }
 }

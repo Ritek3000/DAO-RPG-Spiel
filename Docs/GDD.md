@@ -80,6 +80,10 @@ Jede Rast verbraucht Zeit und Licht. Wer trödelt, trifft auf wachsame oder neue
 | Schwarze Würfel | Ihr Ergebnis aus der Attacke-Probe zählt als Zusatzschaden. |
 | Wände | Kein Angriff durch Wände. Kisten sind niedrig. |
 | Bewegung beim Kämpfen | Angreifer bewegen sich nur vor dem Angriff (volle Reichweite), Verteidiger nur nach der Verteidigung (max. 1 m). Laden, Waffe ziehen und Zielen gehen in der Bewegung. |
+| Platzbedarf | Waffen mit mittlerer Reichweite brauchen vorn und auf einer Seite nach Wahl Platz (2 × 2 Felder), Waffen mit hoher Reichweite rundum (3 × 3). Wände, Kisten, Stufen ab zwei Ebenen und stehende Figuren außer dem Gegenüber geben dann Nachteil 1 auf Attacke und Parade, höchstens einmal. Kurze Waffen und Fernwaffen sind ausgenommen. |
+| Bewegung des Ziels (Fernkampf) | Im Nahkampf ±0. Sonst +2, wenn das Ziel bei seiner letzten Handlung stand, ±0, wenn es dabei auf den Schützen zu oder von ihm weg lief, -1, wenn es quer lief. |
+| Deckung (Fernkampf) | Kiste oder Kante direkt vor dem Ziel: -1 (halb verdeckt), -2, wenn sie zwei Ebenen über dem Ziel liegt (ein Viertel sichtbar). |
+| Hocke und Liegen | Eigene Handlung (VZ 6, aus dem Liegen 12), gilt als Bewegung. Gegen solche Ziele Nahkampf +1 / +2, Fernkampf -1 / -2, aber erst ab mehr als 3 m. Zum Laufen muss man erst aufstehen. |
 | Eigenständigkeit | Kein Klon von Solasta: eigene Namen, Orte, Figuren und Gestaltung. |
 
 ## 6. Umfang des Vertical Slice

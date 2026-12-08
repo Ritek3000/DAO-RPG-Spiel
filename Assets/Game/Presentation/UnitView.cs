@@ -12,7 +12,9 @@ namespace DAO.Game
     {
         public Combatant Unit { get; private set; }
 
-        Transform figure;          // alles, was sich dreht, zustößt und fällt
+        Transform figure;          // alles, was sich dreht und zustößt
+        Transform pose;            // darin: Hocken, Liegen und Fallen
+        CapsuleCollider body;
         Renderer ring;
         TextMeshPro label;
         Camera view;
@@ -41,6 +43,8 @@ namespace DAO.Game
 
             figure = new GameObject("Figur").transform;
             figure.SetParent(transform, false);
+            pose = new GameObject("Haltung").transform;
+            pose.SetParent(figure, false);
             Part(PrimitiveType.Cylinder, new Vector3(-0.11f, 0.22f, 0), new Vector3(0.15f, 0.22f, 0.15f), Palette.Fallen);
             Part(PrimitiveType.Cylinder, new Vector3(0.11f, 0.22f, 0), new Vector3(0.15f, 0.22f, 0.15f), Palette.Fallen);
             Part(PrimitiveType.Capsule, new Vector3(0, 0.76f, 0), new Vector3(0.46f, 0.38f, 0.34f), SideColor);
@@ -48,7 +52,7 @@ namespace DAO.Game
             Part(PrimitiveType.Sphere, new Vector3(0, 1.35f, -0.03f), new Vector3(0.32f, 0.2f, 0.32f),
                 unit.Side == Side.Helden ? Palette.Metal : Palette.Wood);
 
-            var body = gameObject.AddComponent<CapsuleCollider>();
+            body = gameObject.AddComponent<CapsuleCollider>();
             body.center = new Vector3(0, 0.75f, 0);
             body.radius = 0.34f;
             body.height = 1.5f;
@@ -60,7 +64,7 @@ namespace DAO.Game
         }
 
         Transform Part(PrimitiveType type, Vector3 position, Vector3 scale, Color color) =>
-            Palette.Shape(type, "Teil", figure, position, scale, color).transform;
+            Palette.Shape(type, "Teil", pose, position, scale, color).transform;
 
         /// <summary>Baut die Waffe neu, wenn die Figur eine andere in der Hand hält.</summary>
         void ShowWeapon()
@@ -69,7 +73,7 @@ namespace DAO.Game
             shown = Unit.Weapon;
             if (hand != null) Destroy(hand.gameObject);
             hand = new GameObject("Waffe").transform;
-            hand.SetParent(figure, false);
+            hand.SetParent(pose, false);
             hand.localPosition = new Vector3(0.32f, 0.82f, 0.18f);
 
             switch (shown.Kind)
@@ -122,10 +126,33 @@ namespace DAO.Game
 
         public void Refresh()
         {
-            if (!fallen) ShowWeapon();
-            // Die Wunden der Gegner bleiben verdeckt.
+            if (!fallen)
+            {
+                ShowWeapon();
+                ShowPosture();
+            }
+            // Die Wunden der Gegner bleiben verdeckt, ihre Haltung sieht man.
             var wounds = Unit.Side == Side.Helden ? Unit.Wounds.Total : 0;
-            label.text = wounds == 0 ? Unit.Name : $"{Unit.Name}\n<color=#E2654B><size=85%>Wunden {wounds}/5</size></color>";
+            var text = Unit.Name;
+            if (Unit.Posture != Posture.Stehen)
+                text += $"\n<size=85%>{(Unit.Posture == Posture.Liegen ? "liegt" : "hockt")}</size>";
+            if (wounds > 0) text += $"\n<color=#E2654B><size=85%>Wunden {wounds}/5</size></color>";
+            label.text = text;
+        }
+
+        /// <summary>Gehockt ist die Figur gestaucht, liegend flach nach vorn, mittig auf ihrem Feld.</summary>
+        void ShowPosture()
+        {
+            var lying = Unit.Posture == Posture.Liegen;
+            var crouching = Unit.Posture == Posture.Hocke;
+            pose.localRotation = lying ? Quaternion.Euler(88, 0, 0) : Quaternion.identity;
+            pose.localPosition = lying ? new Vector3(0, 0.2f, -0.7f) : Vector3.zero;
+            pose.localScale = new Vector3(1, crouching ? 0.62f : 1, 1);
+
+            var height = lying ? 0.7f : crouching ? 1f : 1.5f;
+            body.height = height;
+            body.center = new Vector3(0, height / 2, 0);
+            label.transform.localPosition = new Vector3(0, lying ? 0.9f : crouching ? 1.35f : 1.85f, 0);
         }
 
         /// <summary>Hebt den Bodenring hervor, null stellt die Farbe der Seite wieder her.</summary>
@@ -195,14 +222,18 @@ namespace DAO.Game
 
         public IEnumerator Fall()
         {
-            var upright = figure.localRotation;
-            for (var t = 0f; t < 1; t += Time.deltaTime * 2.5f)
+            // Wer schon liegt, bleibt so liegen.
+            if (Unit.Posture != Posture.Liegen)
             {
-                figure.localRotation = upright * Quaternion.Euler(-88 * t * t, 0, 0);
-                figure.localPosition = new Vector3(0, 0.18f * t, 0);
-                yield return null;
+                pose.localScale = Vector3.one;
+                for (var t = 0f; t < 1; t += Time.deltaTime * 2.5f)
+                {
+                    pose.localRotation = Quaternion.Euler(-88 * t * t, 0, 0);
+                    pose.localPosition = new Vector3(0, 0.18f * t, 0);
+                    yield return null;
+                }
+                pose.localRotation = Quaternion.Euler(-88, 0, 0);
             }
-            figure.localRotation = upright * Quaternion.Euler(-88, 0, 0);
             fallen = true;
             foreach (var part in figure.GetComponentsInChildren<Renderer>()) part.sharedMaterial = Palette.Mat(Palette.Fallen);
             ring.enabled = false;

@@ -13,6 +13,9 @@ namespace DAO.Rules
         /// <summary>Abstand in Feldern, diagonal zählt wie gerade.</summary>
         public int DistanceTo(Cell other) => Math.Max(Math.Abs(X - other.X), Math.Abs(Z - other.Z));
 
+        /// <summary>Weg von b nach a als Versatz.</summary>
+        public static Cell operator -(Cell a, Cell b) => new Cell(a.X - b.X, a.Z - b.Z);
+
         public bool Equals(Cell other) => X == other.X && Z == other.Z;
         public override bool Equals(object obj) => obj is Cell other && Equals(other);
         public override int GetHashCode() => X * 397 ^ Z;
@@ -76,8 +79,9 @@ namespace DAO.Rules
 
         /// <summary>
         /// Sicht für den Fernkampf: null, wenn eine Mauer (auch ihre Ecke) oder eine Stufe, die beide
-        /// um zwei Ebenen überragt, die Linie versperrt. Sonst die Stufen Deckung: 1, wenn direkt vor
-        /// dem Ziel eine Kiste oder Kante steht, über die der Schütze nicht hinwegschaut.
+        /// um zwei Ebenen überragt, die Linie versperrt. Sonst die Stufen Deckung: Steht direkt vor dem
+        /// Ziel eine Kiste oder Kante, über die der Schütze nicht hinwegschaut, ist es halb verdeckt (1),
+        /// liegt sie zwei Ebenen über dem Ziel, ist nur ein Viertel zu sehen (2).
         /// </summary>
         public int? Cover(Cell from, Cell to)
         {
@@ -87,9 +91,22 @@ namespace DAO.Rules
             {
                 if (Tile(cell) == '#' || Height(cell) > highest) return null;
                 var top = Height(cell) + (Tile(cell) == 'o' ? 1 : 0);
-                if (cell.DistanceTo(to) == 1 && top > Height(to) && top >= Height(from)) cover = 1;
+                if (cell.DistanceTo(to) == 1 && top > Height(to) && top >= Height(from))
+                    cover = Math.Max(cover, top - Height(to) >= 2 ? 2 : 1);
             }
             return cover;
+        }
+
+        /// <summary>
+        /// Steht das Feld einer Waffe im Weg, die von "from" aus geführt wird? Mauern immer, Kisten,
+        /// wenn sie über den Boden des Kämpfers ragen, Stufen ab zwei Ebenen darüber.
+        /// </summary>
+        public bool Obstructs(Cell from, Cell cell)
+        {
+            if (!Contains(cell)) return false;
+            if (Tile(cell) == '#') return true;
+            if (Tile(cell) == 'o') return Height(cell) + 1 > Height(from);
+            return Height(cell) - Height(from) >= 2;
         }
 
         /// <summary>Felder zwischen zwei Feldern. Geht die Linie genau durch eine Ecke, zählen beide Nachbarn.</summary>

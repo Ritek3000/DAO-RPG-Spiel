@@ -116,7 +116,7 @@ namespace DAO.Game
             reachable = battle.Reachable(unit);
             waitingFor = unit;
             ShowChoices();
-            hud.ShowActions(Options(unit));
+            hud.ShowActions(Options(unit), PostureOptions(unit));
             while (chosen == null) yield return null;
 
             waitingFor = null;
@@ -138,6 +138,36 @@ namespace DAO.Game
                 chosen = () => Collect(unit);
             }));
             return options;
+        }
+
+        /// <summary>Hocken, hinwerfen, aufstehen. Gilt als Bewegung und geht deshalb nicht beim Laufen.</summary>
+        List<(string label, Action run)> PostureOptions(Combatant unit)
+        {
+            var delay = CombatRules.PostureDelay(unit.Posture);
+            var options = new List<(string label, Action run)>();
+            foreach (var posture in new[] { Posture.Stehen, Posture.Hocke, Posture.Liegen })
+            {
+                if (posture == unit.Posture) continue;
+                var next = posture;
+                var verb = next == Posture.Stehen ? "Aufstehen" : next == Posture.Hocke ? "In die Hocke" : "Hinwerfen";
+                options.Add(($"{verb} · VZ {delay}", () =>
+                {
+                    sfx.Play(sfx.Click);
+                    OpenHandling(unit, $"{unit.Name}: {verb.ToLowerInvariant()}", $"{verb}!", unit.PostureValue,
+                        delay, false, 0, yellow => ChangePosture(unit, next, yellow));
+                }));
+            }
+            return options;
+        }
+
+        IEnumerator ChangePosture(Combatant unit, Posture posture, int yellow)
+        {
+            var haste = battle.ChangePosture(unit, posture, yellow);
+            var slow = haste.HasValue && !haste.Value.Passed;
+            var message = posture == Posture.Liegen ? "wirft sich hin"
+                : posture == Posture.Hocke ? "duckt sich" : "steht auf";
+            sfx.Play(sfx.Step);
+            yield return Report(unit, slow ? $"{message}, nicht schneller" : message, !slow);
         }
 
         /// <summary>Laden, Zielen und Waffe wechseln, mit Zielfeld in der Bewegung dorthin.</summary>
@@ -189,7 +219,8 @@ namespace DAO.Game
             hovered = null;
             hud.CloseDialog();
             ShowChoices();
-            hud.ShowActions(cell.HasValue ? PlannedOptions(cell.Value) : Options(waitingFor));
+            if (cell.HasValue) hud.ShowActions(PlannedOptions(cell.Value));
+            else hud.ShowActions(Options(waitingFor), PostureOptions(waitingFor));
         }
 
         List<(string label, Action run)> PlannedOptions(Cell cell)
@@ -518,13 +549,17 @@ namespace DAO.Game
             else
             {
                 var attack = !waitingFor.Ready ? "Erst laden, dann schießen." : "Roter Ring: angreifen.";
-                hud.ShowHint($"Blaues Feld: Laufziel wählen. {attack}");
+                var walk = waitingFor.Posture == Posture.Stehen
+                    ? "Blaues Feld: Laufziel wählen." : "Zum Laufen erst aufstehen.";
+                hud.ShowHint($"{walk} {attack}");
             }
         }
 
         string Blocked(Combatant target)
         {
             if (!waitingFor.Ready) return "Erst laden, dann schießen.";
+            if (waitingFor.Posture != Posture.Stehen)
+                return $"{target.Name} ist von hier nicht anzugreifen. Zum Laufen erst aufstehen.";
             if (waitingFor.Weapon.IsRanged)
                 return planned.HasValue
                     ? $"{target.Name} ist von dort nicht zu sehen."
@@ -617,7 +652,12 @@ namespace DAO.Game
                         : waitingFor.Weapon.Kind == RangedKind.Wurf ? $"auf {unit.Name} werfen" : $"auf {unit.Name} schießen";
                     var run = plan.Meters > 0 ? $", {plan.Meters} m laufen" : "";
                     var cover = plan.Cover > 0 ? ", Ziel in Deckung" : "";
-                    hud.ShowHint($"Klick: {what} ({Mathf.RoundToInt((float)chance * 100)} % ohne Kampfwürfel{run}{cover}).");
+                    var narrow = plan.SpacePenalty > 0 ? ", wenig Platz" : "";
+                    var motion = plan.TargetMotion > 0 ? ", Ziel steht still"
+                        : plan.TargetMotion < 0 ? ", Ziel läuft quer" : "";
+                    var posture = plan.PostureModifier == 0 ? ""
+                        : unit.Posture == Posture.Liegen ? ", Ziel liegt" : ", Ziel hockt";
+                    hud.ShowHint($"Klick: {what} ({Mathf.RoundToInt((float)chance * 100)} % ohne Kampfwürfel{run}{cover}{narrow}{motion}{posture}).");
                 }
             }
             else if (unit == null && cell.HasValue && !cell.Value.Equals(waitingFor.Position) &&

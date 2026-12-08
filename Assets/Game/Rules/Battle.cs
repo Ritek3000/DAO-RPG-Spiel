@@ -20,34 +20,41 @@ namespace DAO.Rules
         public List<Cell> Path;        // erstes Element = jetziges Feld
         public int Meters;
         public int ReachPenalty;
+        public int SpacePenalty;       // Platzbedarf, nur im Nahkampf
 
         // Nur im Fernkampf gesetzt
         public int Distance;
         public int Cover;
         public int SightPenalty;
         public int AimBonus;
+        public int TargetMotion;       // +2 steht still, -1 läuft quer
+
+        public int PostureModifier;    // Ziel hockt oder liegt: Nahkampf plus, Fernkampf minus
 
         public bool IsRanged => Attacker.Weapon.IsRanged;
         public int RangePenalty => IsRanged ? Distance / Math.Max(1, Attacker.Weapon.Range) : 0;
         public Cell From => Path[Path.Count - 1];
         public int RunPenalty => CombatRules.RunPenalty(Meters);
         /// <summary>Alle Nachteile, die am Standort hängen.</summary>
-        public int PositionPenalty => ReachPenalty + RunPenalty + Cover + RangePenalty;
+        public int PositionPenalty =>
+            ReachPenalty + SpacePenalty + RunPenalty + Cover + RangePenalty - TargetMotion - PostureModifier;
         public int BaseDelay => Meters > 1
             ? Math.Max(CombatRules.MoveDelay, Attacker.Weapon.Delay)
             : Attacker.Weapon.Delay;
         public int SizeModifier => Target.SizeClass - Attacker.SizeClass;
 
-        /// <summary>Alles am Ziel und an der Umgebung. Wer im Kampf steht, bewegt sich ±0.</summary>
-        int Situation => IsRanged
-            ? CombatRules.RangedModifier(SizeModifier, Cover, Distance, Attacker.Weapon.Range, 0, SightPenalty) + AimBonus
-            : SizeModifier;
+        /// <summary>Alles am Ziel und an der Umgebung.</summary>
+        int Situation => PostureModifier + (IsRanged
+            ? CombatRules.RangedModifier(SizeModifier, Cover, Distance, Attacker.Weapon.Range,
+                  TargetMotion, SightPenalty) + AimBonus
+            : SizeModifier);
 
         public int Net(CombatDice dice) =>
             Situation
             - Attacker.Wounds.Total
             - Attacker.PenaltyDice
             - ReachPenalty
+            - SpacePenalty
             - RunPenalty
             - dice.Disadvantage(Attacker.FreeDice);
 
@@ -127,9 +134,12 @@ namespace DAO.Rules
 
         public Combatant UnitAt(Cell cell) => Units.FirstOrDefault(u => u.Able && u.Position.Equals(cell));
 
-        /// <summary>Alle Wege eines Kämpfers. Durch Verbündete darf man hindurch, durch Gegner nicht.</summary>
+        /// <summary>
+        /// Alle Wege eines Kämpfers. Durch Verbündete darf man hindurch, durch Gegner nicht. Wer hockt
+        /// oder liegt, muss erst aufstehen.
+        /// </summary>
         public Dictionary<Cell, PathNode> PathsFor(Combatant unit, int maxCost) =>
-            Grid.Paths(unit.Position, maxCost, c =>
+            Grid.Paths(unit.Position, unit.Posture == Posture.Stehen ? maxCost : 0, c =>
             {
                 var other = UnitAt(c);
                 return other != null && other.Side != unit.Side;
@@ -186,6 +196,7 @@ namespace DAO.Rules
             if (target.Equals(unit.Position) || !Reachable(unit).ContainsKey(target))
                 throw new InvalidOperationException($"{unit.Name} kann {target} nicht erreichen.");
             ForgetSteps();
+            unit.LastMove = target - unit.Position;
             unit.Position = target;
             unit.Initiative += CombatRules.MoveDelay;
             unit.FreeDice = 0; // gilt nur für die direkt folgende Aktion
@@ -199,6 +210,7 @@ namespace DAO.Rules
             var probe = Probe.Roll(dice, unit.Perception, unit.InitiativeAdvantage - unit.Wounds.Total);
             if (probe.Passed) unit.PenaltyDice = 0;
             unit.FreeDice = 0;
+            unit.LastMove = default;
             unit.Initiative += CombatRules.CollectDelay;
             Log.Add($"{unit.Name} sammelt sich: {(probe.Passed ? "gelungen" : "misslungen")}.");
         }
@@ -241,6 +253,7 @@ namespace DAO.Rules
         {
             var distance = cell.DistanceTo(target.Position);
             var plan = new AttackPlan { Attacker = attacker, Target = target, Meters = paths[cell].Cost };
+            plan.PostureModifier = CombatRules.PostureModifier(target.Posture, attacker.Weapon.IsRanged, distance);
             if (attacker.Weapon.IsRanged)
             {
                 var cover = Grid.Cover(cell, target.Position);
@@ -249,15 +262,56 @@ namespace DAO.Rules
                 plan.Cover = cover.Value;
                 plan.SightPenalty = SightPenalty;
                 plan.AimBonus = attacker.Aimed ? 1 : 0;
+                plan.TargetMotion = CombatRules.TargetMotion(
+                    Engaged(target, attacker, cell), target.LastMove, target.Position - cell);
             }
             else
             {
                 var penalty = CombatRules.ReachPenalty(attacker.SizeClass, attacker.Weapon.Reach, distance);
                 if (!penalty.HasValue || !Grid.CanStrike(cell, target.Position)) return null;
                 plan.ReachPenalty = penalty.Value;
+                plan.SpacePenalty = SpacePenalty(attacker, cell, target, target.Position);
             }
             plan.Path = Grid.Trace(paths, cell);
             return plan;
+        }
+
+        /// <summary>
+        /// Steckt der Kämpfer im Nahkampf: Er erreicht mit seiner Waffe einen Gegner oder wird von einem
+        /// erreicht. Der Schütze zählt dort, wo er schießt.
+        /// </summary>
+        bool Engaged(Combatant unit, Combatant shooter, Cell shooterAt)
+        {
+            bool Reaches(Combatant fighter, Cell from, Cell to) =>
+                CombatRules.ReachPenalty(fighter.SizeClass, fighter.Weapon.Reach, from.DistanceTo(to)).HasValue &&
+                Grid.CanStrike(from, to);
+            return Units.Any(other =>
+            {
+                if (!other.Able || other.Side == unit.Side) return false;
+                var at = other == shooter ? shooterAt : other.Position;
+                return Reaches(other, at, unit.Position) || Reaches(unit, unit.Position, at);
+            });
+        }
+
+        /// <summary>
+        /// Platzbedarf: 1, wenn die Waffe auf diesem Feld nicht genug Raum hat, sonst 0. Es stören
+        /// Mauern, Kisten, hohe Stufen und jede Figur, die nicht am Boden liegt, außer dem Gegenüber. Mehrere
+        /// Hindernisse zählen nur einmal. Gilt für Attacke und Parade, nicht für das Ausweichen.
+        /// </summary>
+        public int SpacePenalty(Combatant fighter, Cell at, Combatant opponent, Cell opponentAt)
+        {
+            var areas = CombatRules.SpaceAreas(fighter.Weapon.Reach, opponentAt.X - at.X, opponentAt.Z - at.Z);
+            bool Obstructed(Cell offset)
+            {
+                var cell = new Cell(at.X + offset.X, at.Z + offset.Z);
+                if (cell.Equals(opponentAt)) return false;
+                if (Grid.Obstructs(at, cell)) return true;
+                var other = UnitAt(cell);
+                // Wer zwei Ebenen tiefer steht, ist der Waffe nicht im Weg.
+                return other != null && other != fighter && other != opponent &&
+                       other.Posture != Posture.Liegen && Grid.Height(at) - Grid.Height(cell) < 2;
+            }
+            return areas.Count > 0 && areas.All(area => area.Any(Obstructed)) ? 1 : 0;
         }
 
         public bool CanReact(AttackPlan plan, CombatDice attackDice) =>
@@ -282,8 +336,10 @@ namespace DAO.Rules
             var defender = plan.Target;
             var net = -defender.Wounds.Total - defender.PenaltyDice - reaction.Dice.Disadvantage(defender.FreeDice);
             if (reaction.Kind == ReactionKind.Parade)
-                return net - CombatRules.Crowding(defender.SizeClass, defender.Weapon.Reach,
-                    plan.From.DistanceTo(defender.Position));
+                return net
+                    - CombatRules.Crowding(defender.SizeClass, defender.Weapon.Reach,
+                        plan.From.DistanceTo(defender.Position))
+                    - SpacePenalty(defender, defender.Position, plan.Attacker, plan.From);
 
             // Je weiter der Schütze entfernt ist, desto leichter das Ausweichen.
             if (plan.IsRanged)
@@ -314,6 +370,7 @@ namespace DAO.Rules
             var blackInProbe = plan.BlackInProbe(attackDice); // vor dem Verbrauch der freien Würfel
             var defenseNet = reaction.Kind == ReactionKind.Nichts ? 0 : DefenseNet(plan, reaction);
 
+            attacker.LastMove = plan.From - attacker.Position;
             attacker.Position = plan.From;
             attacker.PenaltyDice = 0;
             attacker.FreeDice = 0;

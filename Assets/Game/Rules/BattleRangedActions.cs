@@ -37,10 +37,11 @@ namespace DAO.Rules
         /// Handgriff, der immer gelingt. Gewürfelt wird nur, wer schneller sein will, sonst bleiben
         /// offene Nachteile bis zur nächsten Probe stehen.
         /// </summary>
-        ProbeResult? Handle(Combatant unit, int delay, int yellow, int meters)
+        ProbeResult? Handle(Combatant unit, int delay, int yellow, int meters, int? target = null)
         {
             ProbeResult? probe = null;
-            if (yellow > 0 && !unit.IsCreature) probe = Roll(unit, unit.HandlingValue, delay, yellow, meters);
+            if (yellow > 0 && !unit.IsCreature)
+                probe = Roll(unit, target ?? unit.HandlingValue, delay, yellow, meters);
             else unit.Initiative += delay;
             unit.FreeDice = 0;
             return probe;
@@ -48,6 +49,7 @@ namespace DAO.Rules
 
         void Arrive(Combatant unit, Cell? to, int meters)
         {
+            unit.LastMove = meters == 0 ? default : to.Value - unit.Position;
             if (meters == 0) return;
             unit.Position = to.Value;
             Log.Add($"{unit.Name} bewegt sich dabei {meters} m.");
@@ -55,6 +57,24 @@ namespace DAO.Rules
 
         static string Haste(ProbeResult? probe) =>
             !probe.HasValue ? "" : $" {(probe.Value.Passed ? "Schneller geschafft" : "Nicht schneller")}. {probe}.";
+
+        /// <summary>
+        /// In die Hocke gehen, sich zu Boden werfen, aufstehen. Das gelingt immer, die Probe auf
+        /// [Beweglichkeit + Gewandtheit] dient nur dem Tempo.
+        /// </summary>
+        public ProbeResult? ChangePosture(Combatant unit, Posture posture, int yellow = 0)
+        {
+            if (unit.Posture == posture)
+                throw new InvalidOperationException($"{unit.Name} ist schon in dieser Haltung.");
+            ForgetSteps();
+            var probe = Handle(unit, CombatRules.PostureDelay(unit.Posture), yellow, 0, unit.PostureValue);
+            unit.Posture = posture;
+            unit.LastMove = default;
+            var what = posture == Posture.Liegen ? "wirft sich zu Boden"
+                : posture == Posture.Hocke ? "geht in die Hocke" : "steht auf";
+            Log.Add(Hidden(unit) ? $"{unit.Name} {what}." : $"{unit.Name} {what}.{Haste(probe)}");
+            return probe;
+        }
 
         public bool CanLoad(Combatant unit) => unit.Weapon.NeedsLoading && !unit.Loaded;
 

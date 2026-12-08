@@ -80,8 +80,8 @@ namespace DAO.Rules
         }
 
         /// <summary>
-        /// Der freie Schritt nach der Abwehr: Nahkämpfer suchen gegen den Angreifer den Abstand mit
-        /// dem günstigsten Kampfbereich, Fernkämpfer gehen aus der Schlagweite.
+        /// Der freie Schritt nach der Abwehr: Nahkämpfer suchen gegen den Angreifer das Feld mit dem
+        /// günstigsten Kampfbereich und genug Platz, Fernkämpfer gehen aus der Schlagweite.
         /// Null: stehen bleiben.
         /// </summary>
         public static Cell? ChooseStep(Battle battle, Combatant unit, Combatant opponent)
@@ -102,18 +102,20 @@ namespace DAO.Rules
         }
 
         /// <summary>
-        /// Wie gut ein Feld nach den Kampfbereichen ist: Nachteile des Gegenübers (Attacke und
-        /// Bedrängnis) abzüglich der eigenen. Wo man selbst nicht hinreicht, lohnt nie.
+        /// Wie gut ein Feld ist: Nachteile des Gegenübers (Kampfbereich, Bedrängnis, Platzbedarf)
+        /// abzüglich der eigenen. Wo man selbst nicht hinreicht, lohnt nie.
         /// </summary>
         static int ZoneAdvantage(Battle battle, Combatant unit, Combatant opponent, Cell cell)
         {
             var distance = cell.DistanceTo(opponent.Position);
             var reach = CombatRules.ReachPenalty(unit.SizeClass, unit.Weapon.Reach, distance);
             if (!reach.HasValue || !battle.Grid.CanStrike(cell, opponent.Position)) return int.MinValue;
-            var own = reach.Value + CombatRules.Crowding(unit.SizeClass, unit.Weapon.Reach, distance);
+            var own = reach.Value + CombatRules.Crowding(unit.SizeClass, unit.Weapon.Reach, distance) +
+                      battle.SpacePenalty(unit, cell, opponent, opponent.Position);
             var theirs =
                 (CombatRules.ReachPenalty(opponent.SizeClass, opponent.Weapon.Reach, distance) ?? 0) +
-                CombatRules.Crowding(opponent.SizeClass, opponent.Weapon.Reach, distance);
+                CombatRules.Crowding(opponent.SizeClass, opponent.Weapon.Reach, distance) +
+                battle.SpacePenalty(opponent, opponent.Position, unit, cell);
             return theirs - own;
         }
 

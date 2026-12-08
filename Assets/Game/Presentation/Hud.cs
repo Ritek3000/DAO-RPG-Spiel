@@ -137,22 +137,42 @@ namespace DAO.Game
             // Von Gegnern erfährt der Spieler keine Werte.
             else lines.Add("<color=#A89C88>Werte unbekannt</color>");
 
+            // Die Haltung sieht jeder.
+            if (unit.Able && unit.Posture == Posture.Hocke) lines.Add("In der Hocke");
+            if (unit.Able && unit.Posture == Posture.Liegen) lines.Add("Liegt am Boden");
+
             if (!unit.Able) lines.Add(unit.Wounds.Exitus ? "Tot" : "Handlungsunfähig");
             card.text = string.Join("\n", lines);
         }
 
-        /// <summary>Die Handlungen, die außer Bewegen und Angreifen gerade möglich sind.</summary>
-        public void ShowActions(IList<(string label, Action run)> options)
+        /// <summary>
+        /// Die Handlungen, die außer Bewegen und Angreifen gerade möglich sind, "side" nebeneinander
+        /// in einer Zeile.
+        /// </summary>
+        public void ShowActions(IList<(string label, Action run)> options,
+            IList<(string label, Action run)> side = null)
         {
-            foreach (var button in actions.GetComponentsInChildren<Button>(true))
+            // Alles außer dem Hinweistext neu aufbauen.
+            foreach (Transform child in actions)
             {
-                button.gameObject.SetActive(false);
-                UnityEngine.Object.Destroy(button.gameObject);
+                if (child == hint.transform) continue;
+                child.gameObject.SetActive(false);
+                UnityEngine.Object.Destroy(child.gameObject);
             }
             foreach (var option in options)
             {
                 var run = option.run;
                 MakeButton(actions, option.label, () => run(), 40, 18);
+            }
+            if (side != null && side.Count > 0)
+            {
+                var row = Node("Zeile", actions);
+                Row(row, 8).childForceExpandWidth = true;
+                foreach (var option in side)
+                {
+                    var run = option.run;
+                    MakeButton(row, option.label, () => run(), 40, 18);
+                }
             }
             actions.gameObject.SetActive(true);
         }
@@ -176,6 +196,10 @@ namespace DAO.Game
                 var net = plan.Net(dice);
                 var reasons = new List<string>();
                 if (plan.SizeModifier != 0) reasons.Add($"Größe {plan.SizeModifier:+0;-0}");
+                if (plan.TargetMotion > 0) reasons.Add($"Ziel steht still +{plan.TargetMotion}");
+                if (plan.TargetMotion < 0) reasons.Add($"Ziel läuft quer {plan.TargetMotion}");
+                if (plan.PostureModifier != 0)
+                    reasons.Add($"Ziel {(plan.Target.Posture == Posture.Liegen ? "liegt" : "hockt")} {plan.PostureModifier:+0;-0}");
                 if (plan.Cover > 0) reasons.Add($"Deckung -{plan.Cover}");
                 if (plan.RangePenalty > 0) reasons.Add($"{plan.Distance} m weit -{plan.RangePenalty}");
                 if (plan.SightPenalty > 0) reasons.Add($"Licht -{plan.SightPenalty}");
@@ -183,6 +207,7 @@ namespace DAO.Game
                 if (attacker.Wounds.Total > 0) reasons.Add($"Wunden -{attacker.Wounds.Total}");
                 if (attacker.PenaltyDice > 0) reasons.Add($"Fehlschlag zuvor -{attacker.PenaltyDice}");
                 if (plan.ReachPenalty > 0) reasons.Add($"Reichweite -{plan.ReachPenalty}");
+                if (plan.SpacePenalty > 0) reasons.Add($"Wenig Platz -{plan.SpacePenalty}");
                 if (plan.RunPenalty > 0) reasons.Add($"Anlauf -{plan.RunPenalty}");
                 var fromDice = dice.Disadvantage(attacker.FreeDice);
                 if (fromDice > 0) reasons.Add($"Kampfwürfel -{fromDice}");
@@ -292,8 +317,10 @@ namespace DAO.Game
 
             void Answer(ReactionKind kind) => done(new Reaction { Kind = kind, Dice = dice });
 
-            Note($"{defender.Name} steht bei INI {defender.Initiative}. Reagieren kostet Zeit auf dem Zeitstrahl. " +
-                 "Nach der Abwehr darfst du 1 m gehen.");
+            Note($"{defender.Name} steht bei INI {defender.Initiative}. Reagieren kostet Zeit auf dem Zeitstrahl." +
+                 (defender.Posture == Posture.Stehen ? " Nach der Abwehr darfst du 1 m gehen." : ""));
+            if (canParry && battle.SpacePenalty(defender, defender.Position, plan.Attacker, plan.From) > 0)
+                Note("Wenig Platz für deine Waffe: Nachteil 1 auf die Parade.");
             var longest = canParry ? Math.Max(defender.Weapon.Delay, CombatRules.DodgeDelay) : CombatRules.DodgeDelay;
             DiceRow(YellowDie, "Gelb: VZ -1", () => dice.Yellow, v => dice.Yellow = v,
                 longest - CombatRules.ReducedDelay(longest, 99), Refresh);
