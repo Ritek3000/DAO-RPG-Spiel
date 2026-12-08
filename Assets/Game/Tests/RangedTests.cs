@@ -20,7 +20,7 @@ namespace DAO.Rules.Tests
         static Combatant Archer(Cell at) => new Combatant
         {
             Name = "A", Side = Side.Helden, Weapon = Weapon.ShortBow(), Reserve = Weapon.ShortSword(),
-            Loaded = true, Position = at, RangedSkill = 6, WeaponSkill = 6, SleightOfHand = 4
+            Loaded = true, Position = at, RangedSkill = 6, WeaponSkill = 6
         };
 
         static Combatant Foe(Cell at, Weapon weapon = null) => new Combatant
@@ -79,40 +79,45 @@ namespace DAO.Rules.Tests
         {
             var archer = Archer(new Cell(0, 0));
             archer.Loaded = false;
-            var battle = Field(new FixedDice(5), archer, Foe(new Cell(5, 0)));
+            var battle = Field(new FixedDice(), archer, Foe(new Cell(5, 0)));
             Assert.IsNull(battle.PlanAttack(archer, battle.Units[1]));
 
-            Assert.IsTrue(battle.Load(archer));
+            battle.Load(archer);
             Assert.AreEqual(12, archer.Initiative);
             Assert.IsNotNull(battle.PlanAttack(archer, battle.Units[1]));
         }
 
         [Test]
-        public void FailedLoadingCostsTimeAndUsesUpPenaltyDice()
+        public void LoadingAndSwitchingNeedNoProbe()
         {
             var archer = Archer(new Cell(0, 0));
             archer.Loaded = false;
             archer.PenaltyDice = 1;
-            // Zielwert Geschick 10 + Fingerfertigkeit 4 = 14, W20 12 und ein Nachteilswürfel 6.
-            var battle = Field(new FixedDice(12, 6), archer, Foe(new Cell(5, 0)));
-            Assert.IsFalse(battle.Load(archer));
-            Assert.IsFalse(archer.Loaded);
+            archer.Wounds.AddInjuries(Area.Koerper, 2);
+            // FixedDice ohne Werte: jeder Wurf wäre ein Fehler.
+            var battle = Field(new FixedDice(), archer, Foe(new Cell(5, 0)));
+
+            battle.Load(archer);
+            Assert.IsTrue(archer.Loaded);
             Assert.AreEqual(12, archer.Initiative);
-            Assert.AreEqual(0, archer.PenaltyDice);
+            battle.SwitchWeapon(archer, true);
+
+            Assert.AreEqual("Kurzschwert", archer.Weapon.Name);
+            Assert.AreEqual(1, archer.PenaltyDice, "Der Nachteil wartet auf die nächste Probe.");
         }
 
         [Test]
-        public void AShotEmptiesTheBowAndBowsTakeNoBlackDice()
+        public void AShotEmptiesTheBowAndTakesBlackDice()
         {
             var archer = Archer(new Cell(0, 0));
             var target = Foe(new Cell(5, 0));
-            // W20 2, danach nur der Waffenwürfel: kein schwarzer Würfel wird geworfen.
-            var battle = Field(new FixedDice(2, 7), archer, target);
+            // W20 2, zwei schwarze W6 (4 und 3, zählen als Schaden), Waffenwürfel 7.
+            var battle = Field(new FixedDice(2, 4, 3, 7), archer, target);
             var result = battle.Resolve(battle.PlanAttack(archer, target), new CombatDice { Black = 2 }, Reaction.None);
 
             Assert.IsTrue(result.Hit);
-            Assert.AreEqual(7, result.Damage);
-            Assert.AreEqual(0, result.BlackDamage);
+            Assert.AreEqual(14, result.Damage);
+            Assert.AreEqual(7, result.BlackDamage);
             Assert.IsFalse(archer.Loaded);
             Assert.AreEqual(8, archer.Initiative);
         }
@@ -150,6 +155,10 @@ namespace DAO.Rules.Tests
 
             target.FixedAttack = 16; // Kreatur ohne Ausweichen-Wert
             Assert.AreEqual(ReactionKind.Nichts, BattleAi.ChooseReaction(battle, plan, default).Kind);
+
+            target.FixedDodge = 15;
+            Assert.AreEqual(ReactionKind.Ausweichen, BattleAi.ChooseReaction(battle, plan, default).Kind);
+            Assert.AreEqual(15, battle.DefenseTarget(plan, ReactionKind.Ausweichen));
         }
 
         [Test]
@@ -215,6 +224,19 @@ namespace DAO.Rules.Tests
         }
 
         [Test]
+        public void BanditsDodgeWithFifteen()
+        {
+            var bandits = Encounters.Ambush(new FixedDice()).Units.Where(u => u.Side == Side.Gegner).ToList();
+            Assert.AreEqual(3, bandits.Count);
+            foreach (var bandit in bandits)
+            {
+                Assert.IsTrue(bandit.CanDodge);
+                Assert.AreEqual(15, bandit.DodgeValue);
+                Assert.AreEqual(15, bandit.RangedDodgeValue);
+            }
+        }
+
+        [Test]
         public void SwitchingWeaponsUsesTheWikiTimes()
         {
             var archer = Archer(new Cell(0, 0));
@@ -222,8 +244,8 @@ namespace DAO.Rules.Tests
             Assert.AreEqual(20, Battle.SwitchDelay(archer, false));
             Assert.AreEqual(5, Battle.SwitchDelay(archer, true));
 
-            var battle = Field(new FixedDice(5), archer, Foe(new Cell(5, 0)));
-            Assert.IsTrue(battle.SwitchWeapon(archer, true));
+            var battle = Field(new FixedDice(), archer, Foe(new Cell(5, 0)));
+            battle.SwitchWeapon(archer, true);
             Assert.AreEqual("Kurzschwert", archer.Weapon.Name);
             Assert.IsNull(archer.Reserve);
             Assert.AreEqual(5, archer.Initiative);
@@ -233,7 +255,7 @@ namespace DAO.Rules.Tests
         public void StowedBowComesBackUnloaded()
         {
             var archer = Archer(new Cell(0, 0));
-            var battle = Field(new FixedDice(5, 5), archer, Foe(new Cell(5, 0)));
+            var battle = Field(new FixedDice(), archer, Foe(new Cell(5, 0)));
             battle.SwitchWeapon(archer, false);
             Assert.AreEqual("Kurzbogen", archer.Reserve.Name);
             battle.SwitchWeapon(archer, false);
@@ -249,7 +271,7 @@ namespace DAO.Rules.Tests
             var archer = Archer(new Cell(0, 0));
             archer.Loaded = false;
             archer.FreeDice = 2;
-            var battle = Field(new FixedDice(5), archer, Foe(new Cell(5, 0)));
+            var battle = Field(new FixedDice(), archer, Foe(new Cell(5, 0)));
             battle.Load(archer);
             Assert.AreEqual(10, archer.Initiative);
             Assert.AreEqual(0, archer.FreeDice);
@@ -289,7 +311,7 @@ namespace DAO.Rules.Tests
             slinger.FixedAttack = 16;
             var hero = Archer(new Cell(6, 0));
             hero.Name = "Held";
-            // Treffer: W20 2, Waffenwürfel 8. Nachladen braucht bei Kreaturen keinen Wurf.
+            // Treffer: W20 2, Waffenwürfel 8. Nachladen braucht keinen Wurf.
             var battle = Field(new FixedDice(2, 8), slinger, hero);
             slinger.Loaded = true;
             battle.Resolve(battle.PlanAttack(slinger, hero), default, Reaction.None);

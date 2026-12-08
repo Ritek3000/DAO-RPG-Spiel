@@ -210,9 +210,7 @@ namespace DAO.Game
             Note("Kampfwürfel: jeder ist ein Nachteil (W6) auf die Probe." +
                  (attacker.FreeDice > 0 ? $" Davon frei: {attacker.FreeDice} (nicht für Weiß)." : ""));
             DiceRow(BlueDie, "Blau: Abwehr erschweren", () => dice.Blue, v => dice.Blue = v, MaxDice, Refresh);
-            if (attacker.Weapon.AllowsBlack)
-                DiceRow(BlackDie, "Schwarz: Wurf als Schaden", () => dice.Black, v => dice.Black = v, MaxDice, Refresh);
-            else Note("Mit Schusswaffen gibt es keine schwarzen Würfel.");
+            DiceRow(BlackDie, "Schwarz: Wurf als Schaden", () => dice.Black, v => dice.Black = v, MaxDice, Refresh);
             DiceRow(YellowDie, "Gelb: VZ -1", () => dice.Yellow, v => dice.Yellow = v,
                 plan.BaseDelay - CombatRules.ReducedDelay(plan.BaseDelay, 99), Refresh);
             DiceRow(WhiteDie, "Weiß: freier Würfel danach", () => dice.White, v => dice.White = v, MaxDice, Refresh);

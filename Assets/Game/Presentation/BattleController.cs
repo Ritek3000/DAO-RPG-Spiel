@@ -128,24 +128,23 @@ namespace DAO.Game
                 sfx.Play(sfx.Click);
                 chosen = act;
             }));
-            string Chance(int target) =>
-                $"{Mathf.RoundToInt((float)Probe.Chance(target, Battle.HandlingNet(unit)) * 100)} %";
-
             // Freie Würfel aus Weiß verkürzen auch Laden, Zielen und Wechseln.
             int Delay(int delay) => Battle.HandlingDelay(unit, delay);
 
             if (battle.CanLoad(unit))
-                Offer($"{unit.Weapon.Name} laden · VZ {Delay(unit.Weapon.LoadDelay)} · {Chance(unit.HandlingValue)}",
-                    () => Load(unit));
+                Offer($"{unit.Weapon.Name} laden · VZ {Delay(unit.Weapon.LoadDelay)}", () => Load(unit));
             if (battle.CanAim(unit))
-                Offer($"Zielen · VZ {Delay(CombatRules.AimDelay)} · {Chance(unit.AimValue)} für Vorteil 1", () => Aim(unit));
+            {
+                var chance = Mathf.RoundToInt((float)Probe.Chance(unit.AimValue, Battle.AimNet(unit)) * 100);
+                Offer($"Zielen · VZ {Delay(CombatRules.AimDelay)} · {chance} % für Vorteil 1", () => Aim(unit));
+            }
             if (unit.Reserve != null)
                 foreach (var drop in new[] { false, true })
                 {
                     var how = drop ? "fallen lassen" : "wegstecken";
                     var dropped = drop;
-                    Offer($"{unit.Reserve.Name} ziehen, {unit.Weapon.Name} {how} · VZ {Delay(Battle.SwitchDelay(unit, drop))}" +
-                          $" · {Chance(unit.HandlingValue)}", () => Switch(unit, dropped));
+                    Offer($"{unit.Reserve.Name} ziehen, {unit.Weapon.Name} {how} · VZ {Delay(Battle.SwitchDelay(unit, drop))}",
+                        () => Switch(unit, dropped));
                 }
             Offer($"Sich sammeln · VZ {CombatRules.CollectDelay}", () => Collect(unit));
             return options;
@@ -153,10 +152,9 @@ namespace DAO.Game
 
         IEnumerator Load(Combatant unit)
         {
-            var success = battle.Load(unit);
+            battle.Load(unit);
             sfx.Play(sfx.Reload);
-            yield return Report(unit, unit.Side == Side.Gegner ? "lädt nach" : success ? "geladen" : "Laden misslungen",
-                success);
+            yield return Report(unit, unit.Side == Side.Gegner ? "lädt nach" : "geladen", true);
         }
 
         IEnumerator Aim(Combatant unit)
@@ -167,9 +165,9 @@ namespace DAO.Game
 
         IEnumerator Switch(Combatant unit, bool drop)
         {
-            var success = battle.SwitchWeapon(unit, drop);
+            battle.SwitchWeapon(unit, drop);
             sfx.Play(sfx.Reload);
-            yield return Report(unit, success ? unit.Weapon.Name : "Ziehen misslungen", success);
+            yield return Report(unit, unit.Weapon.Name, true);
         }
 
         IEnumerator Report(Combatant unit, string message, bool success)

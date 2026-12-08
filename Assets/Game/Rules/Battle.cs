@@ -56,13 +56,6 @@ namespace DAO.Rules
         /// <summary>Nach jedem Wurf muss die nächste Waffe gezogen werden.</summary>
         public int FollowUpDelay => Attacker.Weapon.Kind == RangedKind.Wurf ? Attacker.Weapon.DrawDelay : 0;
 
-        /// <summary>Verbotene Würfel entfallen.</summary>
-        public CombatDice Allowed(CombatDice dice)
-        {
-            if (!Attacker.Weapon.AllowsBlack) dice.Black = 0;
-            return dice;
-        }
-
         /// <summary>
         /// So viele schwarze Würfel liegen in der Attacke-Probe, ihr Ergebnis zählt als Schaden.
         /// Freie (aus Weiß) oder durch Vorteile aufgehobene schwarze Würfel werden dort nicht
@@ -262,7 +255,6 @@ namespace DAO.Rules
         {
             var attacker = plan.Attacker;
             var defender = plan.Target;
-            attackDice = plan.Allowed(attackDice);
             if (reaction.Kind != ReactionKind.Nichts && !CanReact(plan, attackDice)) reaction = Reaction.None;
             if (!CanDefend(plan, reaction.Kind)) reaction = Reaction.None;
 

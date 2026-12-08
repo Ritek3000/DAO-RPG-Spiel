@@ -53,7 +53,7 @@ namespace DAO.Rules
             if (plan == null) return null;
 
             var dice = new CombatDice();
-            if (unit.Weapon.AllowsBlack && Probe.Chance(unit.AttackValue, plan.Net(default)) >= 0.85) dice.Black = 1;
+            if (Probe.Chance(unit.AttackValue, plan.Net(default)) >= 0.85) dice.Black = 1;
             return new AiChoice { Attack = plan, Dice = dice };
         }
 

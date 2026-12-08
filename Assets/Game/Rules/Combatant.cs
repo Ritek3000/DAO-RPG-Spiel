@@ -73,8 +73,6 @@ namespace DAO.Rules
         public bool IsRanged => Kind != RangedKind.Keine;
         public bool NeedsLoading =>
             Kind == RangedKind.Schleuder || Kind == RangedKind.Schuss || Kind == RangedKind.Feuer;
-        /// <summary>Starke Attacken gehen nicht mit Schusswaffen (attacke_parade.md).</summary>
-        public bool AllowsBlack => Kind != RangedKind.Schuss;
         public int DrawDelay => (DrawTime ?? (Delay + 1) / 2) * (NoSheath ? 2 : 1);
         public int StowDelay => Delay * (NoSheath ? 2 : 1);
 
@@ -138,7 +136,6 @@ namespace DAO.Rules
         public int Intuition = 10, Will = 10;
         public int WeaponSkill;             // Fertigkeit für die Nahkampfwaffe
         public int RangedSkill;             // Fertigkeit für die Fernkampfwaffe
-        public int SleightOfHand;           // Fertigkeit Fingerfertigkeit
         public int Evasion;                 // Fertigkeit Gewandtheit
         public int InitiativeAdvantage;
         public int Protection;
@@ -146,7 +143,7 @@ namespace DAO.Rules
         public int SizeClass;               // -1, 0, +1
 
         // Kreaturen geben feste Werte an.
-        public int? FixedAttack, FixedParry, FixedInitiativeTarget, FixedBodyStrength;
+        public int? FixedAttack, FixedParry, FixedDodge, FixedInitiativeTarget, FixedBodyStrength;
 
         // Laufender Kampf
         public readonly WoundTrack Wounds = new WoundTrack();
@@ -159,7 +156,7 @@ namespace DAO.Rules
 
         public bool Able => !Wounds.Incapacitated;
         public bool IsCreature => FixedAttack.HasValue;
-        public bool CanDodge => !IsCreature;
+        public bool CanDodge => !IsCreature || FixedDodge.HasValue;
         /// <summary>Die Waffe in der Hand kann sofort benutzt werden.</summary>
         public bool Ready => !Weapon.NeedsLoading || Loaded;
         public bool CanParry => Weapon.ParryBonus.HasValue;
@@ -171,10 +168,9 @@ namespace DAO.Rules
         public int AttackValue => FixedAttack ??
             AttributeBase + (Weapon.IsRanged ? RangedSkill : WeaponSkill) + Weapon.AttackBonus;
         public int ParryValue => FixedParry ?? AttributeBase + WeaponSkill + (Weapon.ParryBonus ?? 0);
-        public int DodgeValue => Agility + Evasion;
+        public int DodgeValue => FixedDodge ?? Agility + Evasion;
         /// <summary>Gegen Fernkampf zählt Intuition statt Beweglichkeit.</summary>
-        public int RangedDodgeValue => Intuition + Evasion;
-        public int HandlingValue => Dexterity + SleightOfHand;   // laden und ziehen
+        public int RangedDodgeValue => FixedDodge ?? Intuition + Evasion;
         public int AimValue => Will + RangedSkill;
     }
 }

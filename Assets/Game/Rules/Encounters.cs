@@ -4,6 +4,7 @@ namespace DAO.Rules
     /// Testkampf. Die Wegelagerer stammen aus dem Wiki, die Werte der Helden sind
     /// Platzhalter, bis es die Charaktererschaffung gibt. Das Kreaturenblatt kennt keine
     /// Fernwaffe: Der Schleuderer ist eine eigene Ergänzung mit denselben Werten.
+    /// Auch einen Ausweichwert nennt das Blatt nicht, 15 ist eine Setzung.
     /// </summary>
     public static class Encounters
     {
@@ -28,7 +29,7 @@ namespace DAO.Rules
             {
                 Name = "Jarl", Side = Side.Helden, Weapon = Weapon.Sword(), Reserve = Weapon.ThrowingAxe(),
                 Agility = 9, Dexterity = 10, Strength = 15, Constitution = 13, Perception = 11,
-                Intuition = 10, Will = 12, RangedSkill = 4, SleightOfHand = 4,
+                Intuition = 10, Will = 12, RangedSkill = 4,
                 WeaponSkill = 6, Evasion = 3, InitiativeAdvantage = 2, Protection = 3,
                 Position = new Cell(2, 2)
             });
@@ -37,7 +38,7 @@ namespace DAO.Rules
                 Name = "Silja", Side = Side.Helden, Weapon = Weapon.ShortBow(), Reserve = Weapon.ShortSword(),
                 Loaded = true,
                 Agility = 14, Dexterity = 12, Strength = 10, Constitution = 12, Perception = 12,
-                Intuition = 12, Will = 11, RangedSkill = 6, SleightOfHand = 6,
+                Intuition = 12, Will = 11, RangedSkill = 6,
                 WeaponSkill = 6, Evasion = 6, InitiativeAdvantage = 1, Protection = 2,
                 Position = new Cell(2, 4)
             });
@@ -56,7 +57,7 @@ namespace DAO.Rules
             var bandit = new Combatant
             {
                 Name = name, Side = Side.Gegner, Weapon = Weapon.BanditClub(), Position = cell,
-                FixedAttack = 16, FixedParry = 16, FixedInitiativeTarget = 12, FixedBodyStrength = 3,
+                FixedAttack = 16, FixedParry = 16, FixedDodge = 15, FixedInitiativeTarget = 12, FixedBodyStrength = 3,
                 Protection = 3, Speed = 4, Perception = 10
             };
             battle.Units.Add(bandit);
