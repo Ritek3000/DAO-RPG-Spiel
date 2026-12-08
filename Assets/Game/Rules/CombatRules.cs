@@ -47,6 +47,12 @@ namespace DAO.Rules
             }
         }
 
+        /// <summary>Kombinierte Bewegung: ab dem zweiten Meter ein Nachteil je Meter.</summary>
+        public static int RunPenalty(int meters) => Math.Max(0, meters - 1);
+
+        /// <summary>Kombinierte Bewegung: als VZ gilt der höhere Wert, Handlung oder Bewegung.</summary>
+        public static int CombinedDelay(int delay, int meters) => meters > 0 ? Math.Max(MoveDelay, delay) : delay;
+
         /// <summary>Höchstens auf die Hälfte und nie unter 3.</summary>
         public static int ReducedDelay(int delay, int yellow)
         {

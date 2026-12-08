@@ -79,6 +79,22 @@ namespace DAO.Rules
             return new AiChoice { MoveTo = spot };
         }
 
+        /// <summary>Den freien Schritt nutzen bisher nur Fernkämpfer, um aus der Schlagweite zu kommen.</summary>
+        public static Cell? ChooseStep(Battle battle, Combatant unit)
+        {
+            if (!unit.Weapon.IsRanged || !battle.CanStep(unit)) return null;
+            var enemies = battle.Units.Where(u => u.Able && u.Side != unit.Side).ToList();
+            bool InReach(Cell cell) => enemies.Any(e =>
+                CombatRules.ReachPenalty(e.SizeClass, e.Weapon.Reach, cell.DistanceTo(e.Position)).HasValue &&
+                battle.Grid.CanStrike(e.Position, cell));
+            if (!InReach(unit.Position)) return null;
+            return battle.StepCells(unit)
+                .Where(c => !InReach(c))
+                .OrderBy(c => enemies.Any(e => battle.Grid.Cover(c, e.Position).HasValue) ? 0 : 1)
+                .Select(c => (Cell?)c)
+                .FirstOrDefault();
+        }
+
         public static Reaction ChooseReaction(Battle battle, AttackPlan plan, CombatDice attackDice)
         {
             if (!battle.CanReact(plan, attackDice)) return Reaction.None;

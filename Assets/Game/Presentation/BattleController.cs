@@ -35,8 +35,13 @@ namespace DAO.Game
         Func<IEnumerator> chosen;          // die gewählte Handlung
         Dictionary<Cell, PathNode> reachable;
         bool dialogOpen;
-        Cell? planned;                 // gewähltes Zielfeld vor Angriff oder reinem Laufen
+        Cell? planned;                     // gewähltes Zielfeld vor Angriff, Handlung oder reinem Laufen
         object hovered;
+
+        // Freier Schritt eines Helden nach Attacke oder Abwehr
+        Combatant stepping;                // gesetzt, solange auf den Schritt gewartet wird
+        Cell? stepTo;                      // gewähltes Feld, leer: stehen bleiben
+        bool stepDone;
 
         void Start()
         {
@@ -58,6 +63,7 @@ namespace DAO.Game
             chosen = null;
             dialogOpen = false;
             hovered = null;
+            stepping = null;
 
             world = new GameObject("Welt");
             world.transform.SetParent(transform, false);
@@ -125,35 +131,53 @@ namespace DAO.Game
 
         List<(string label, Action run)> Options(Combatant unit)
         {
-            var options = new List<(string, Action)>();
-            void Offer(string label, Action run) => options.Add((label, () =>
+            var options = Handlings(unit, null);
+            options.Add(($"Sich sammeln · VZ {CombatRules.CollectDelay}", () =>
+            {
+                sfx.Play(sfx.Click);
+                chosen = () => Collect(unit);
+            }));
+            return options;
+        }
+
+        /// <summary>Laden, Zielen und Waffe wechseln, mit Zielfeld in der Bewegung dorthin.</summary>
+        List<(string label, Action run)> Handlings(Combatant unit, Cell? to)
+        {
+            var options = new List<(string label, Action run)>();
+            var meters = battle.MetersTo(unit, to);
+            var prefix = meters > 0 ? "Laufen + " : "";
+            void Offer(string label, Action run) => options.Add((prefix + label, () =>
             {
                 sfx.Play(sfx.Click);
                 run();
             }));
 
             if (battle.CanLoad(unit))
-                Offer($"{unit.Weapon.Name} laden · VZ {unit.Weapon.LoadDelay}", () => OpenHandling(unit,
-                    $"{unit.Name} lädt: {unit.Weapon.Name}", "Laden!", unit.HandlingValue, unit.Weapon.LoadDelay,
-                    false, yellow => Load(unit, yellow)));
+            {
+                var delay = CombatRules.CombinedDelay(unit.Weapon.LoadDelay, meters);
+                Offer($"{unit.Weapon.Name} laden · VZ {delay}", () => OpenHandling(unit,
+                    $"{unit.Name} lädt: {unit.Weapon.Name}", "Laden!", unit.HandlingValue, delay,
+                    false, meters, yellow => Load(unit, yellow, to)));
+            }
             if (battle.CanAim(unit))
             {
-                var chance = Mathf.RoundToInt((float)Probe.Chance(unit.AimValue, Battle.HandlingNet(unit, 0)) * 100);
-                Offer($"Zielen · VZ {CombatRules.AimDelay} · {chance} % für Vorteil 1", () => OpenHandling(unit,
-                    $"{unit.Name} zielt", "Zielen!", unit.AimValue, CombatRules.AimDelay,
-                    true, yellow => Aim(unit, yellow)));
+                var delay = CombatRules.CombinedDelay(CombatRules.AimDelay, meters);
+                var net = Battle.HandlingNet(unit, 0, meters);
+                var chance = Mathf.RoundToInt((float)Probe.Chance(unit.AimValue, net) * 100);
+                Offer($"Zielen · VZ {delay} · {chance} % für Vorteil 1", () => OpenHandling(unit,
+                    $"{unit.Name} zielt", "Zielen!", unit.AimValue, delay,
+                    true, meters, yellow => Aim(unit, yellow, to)));
             }
             if (unit.Reserve != null)
                 foreach (var drop in new[] { false, true })
                 {
                     var how = drop ? "fallen lassen" : "wegstecken";
                     var dropped = drop;
-                    var delay = Battle.SwitchDelay(unit, drop);
+                    var delay = CombatRules.CombinedDelay(Battle.SwitchDelay(unit, drop), meters);
                     Offer($"{unit.Reserve.Name} ziehen, {unit.Weapon.Name} {how} · VZ {delay}", () => OpenHandling(unit,
                         $"{unit.Name}: {unit.Reserve.Name} ziehen, {unit.Weapon.Name} {how}", "Ziehen!",
-                        unit.HandlingValue, delay, false, yellow => Switch(unit, dropped, yellow)));
+                        unit.HandlingValue, delay, false, meters, yellow => Switch(unit, dropped, yellow, to)));
                 }
-            Offer($"Sich sammeln · VZ {CombatRules.CollectDelay}", () => chosen = () => Collect(unit));
             return options;
         }
 
@@ -168,11 +192,13 @@ namespace DAO.Game
             hud.ShowActions(cell.HasValue ? PlannedOptions(cell.Value) : Options(waitingFor));
         }
 
-        List<(string label, Action run)> PlannedOptions(Cell cell) => new List<(string label, Action run)>
+        List<(string label, Action run)> PlannedOptions(Cell cell)
         {
-            ($"Nur dorthin laufen · {reachable[cell].Cost} m, VZ {CombatRules.MoveDelay}", () => Walk(cell)),
-            ("Anderes Feld (Esc)", () => Plan(null))
-        };
+            var options = Handlings(waitingFor, cell);
+            options.Add(($"Nur dorthin laufen · {reachable[cell].Cost} m, VZ {CombatRules.MoveDelay}", () => Walk(cell)));
+            options.Add(("Anderes Feld (Esc)", () => Plan(null)));
+            return options;
+        }
 
         void Walk(Cell cell)
         {
@@ -183,32 +209,52 @@ namespace DAO.Game
 
         /// <summary>Laden, Zielen und Wechseln: erst die gelben Würfel wählen.</summary>
         void OpenHandling(Combatant unit, string heading, string verb, int target, int delay, bool aiming,
-            Func<int, IEnumerator> act)
+            int meters, Func<int, IEnumerator> act)
         {
             dialogOpen = true;
             board.Clear();
-            hud.ShowHandling(unit, heading, verb, target, delay, aiming,
+            if (planned.HasValue)
+            {
+                foreach (var step in battle.Route(unit, planned.Value).Skip(1)) board.Tint(step, Palette.Route);
+                board.Tint(planned.Value, Palette.Accent);
+            }
+            hud.ShowHandling(unit, heading, verb, target, delay, aiming, meters,
                 yellow => chosen = () => act(yellow), CancelPreview);
         }
 
-        IEnumerator Load(Combatant unit, int yellow = 0)
+        /// <summary>Weg einer Handlung in der Bewegung, vor der Regel merken, sonst ist er weg.</summary>
+        List<Cell> RouteTo(Combatant unit, Cell? to) => to.HasValue ? battle.Route(unit, to.Value) : null;
+
+        IEnumerator Walking(Combatant unit, List<Cell> route)
         {
-            var haste = battle.Load(unit, yellow);
+            if (route != null)
+                yield return views[unit].MoveAlong(route.Select(board.Surface).ToList(), () => sfx.Play(sfx.Step));
+        }
+
+        IEnumerator Load(Combatant unit, int yellow = 0, Cell? to = null)
+        {
+            var route = RouteTo(unit, to);
+            var haste = battle.Load(unit, yellow, to);
+            yield return Walking(unit, route);
             sfx.Play(sfx.Reload);
             var slow = haste.HasValue && !haste.Value.Passed;
             var message = unit.Side == Side.Gegner ? "lädt nach" : slow ? "geladen, nicht schneller" : "geladen";
             yield return Report(unit, message, !slow);
         }
 
-        IEnumerator Aim(Combatant unit, int yellow)
+        IEnumerator Aim(Combatant unit, int yellow, Cell? to = null)
         {
-            var success = battle.Aim(unit, yellow);
+            var route = RouteTo(unit, to);
+            var success = battle.Aim(unit, yellow, to);
+            yield return Walking(unit, route);
             yield return Report(unit, success ? "zielt" : "Zielen misslungen", success);
         }
 
-        IEnumerator Switch(Combatant unit, bool drop, int yellow = 0)
+        IEnumerator Switch(Combatant unit, bool drop, int yellow = 0, Cell? to = null)
         {
-            var haste = battle.SwitchWeapon(unit, drop, yellow);
+            var route = RouteTo(unit, to);
+            var haste = battle.SwitchWeapon(unit, drop, yellow, to);
+            yield return Walking(unit, route);
             sfx.Play(sfx.Reload);
             var slow = haste.HasValue && !haste.Value.Passed;
             yield return Report(unit, slow ? $"{unit.Weapon.Name}, nicht schneller" : unit.Weapon.Name, !slow);
@@ -321,6 +367,85 @@ namespace DAO.Game
                 yield return defender.Fall();
             }
             yield return new WaitForSeconds(0.5f);
+
+            if (battle.Winner != null) yield break;
+            // Erst geht, wer abgewehrt hat, dann wer angegriffen hat.
+            yield return FreeStep(plan.Target, result.Defense.HasValue);
+            yield return FreeStep(plan.Attacker, true);
+        }
+
+        /// <summary>
+        /// Der freie Schritt von 1 m, falls erlaubt. Ohne sichtbare Abwehr bleibt ein Gegner stehen,
+        /// sonst verriete der Schritt, dass er noch reagieren konnte.
+        /// </summary>
+        IEnumerator FreeStep(Combatant unit, bool visible)
+        {
+            if (!battle.CanStep(unit)) yield break;
+
+            Cell? target = null;
+            if (unit.Side == Side.Gegner)
+            {
+                if (visible) target = BattleAi.ChooseStep(battle, unit);
+            }
+            else
+            {
+                stepTo = null;
+                stepDone = false;
+                hovered = null;
+                stepping = unit;
+                Refresh(unit);
+                hud.ShowBanner($"{unit.Name}: ein Schritt?");
+                ShowStepCells();
+                hud.ShowActions(new List<(string label, Action run)>
+                {
+                    ("Stehen bleiben (Leertaste)", () =>
+                    {
+                        sfx.Play(sfx.Click);
+                        stepDone = true;
+                    })
+                });
+                while (!stepDone) yield return null;
+                stepping = null;
+                hud.HideActions();
+                board.Clear();
+                target = stepTo;
+            }
+
+            if (!target.HasValue) yield break;
+            var route = new List<Cell> { unit.Position, target.Value };
+            battle.Step(unit, target.Value);
+            yield return Walking(unit, route);
+            Refresh(unit);
+        }
+
+        void ShowStepCells()
+        {
+            board.Clear();
+            foreach (var cell in battle.StepCells(stepping)) board.Tint(cell, Palette.Reachable);
+            hud.ShowHint($"{stepping.Name} darf 1 m gehen, ohne Zeit zu verlieren: blaues Feld anklicken.");
+        }
+
+        /// <summary>Maus beim freien Schritt: ein blaues Feld anklicken.</summary>
+        void PointAtStep(Vector2 screen, bool clicked)
+        {
+            Cell? cell = null;
+            if (Physics.Raycast(view.ScreenPointToRay(screen), out var hit, 100))
+            {
+                var tile = hit.collider.GetComponent<TileView>();
+                if (tile != null && battle.StepCells(stepping).Contains(tile.Cell)) cell = tile.Cell;
+            }
+
+            if (!Equals(cell, hovered))
+            {
+                hovered = cell;
+                ShowStepCells();
+                if (cell.HasValue) board.Tint(cell.Value, Palette.Accent);
+            }
+
+            if (!clicked || !cell.HasValue) return;
+            sfx.Play(sfx.Click);
+            stepTo = cell;
+            stepDone = true;
         }
 
         /// <summary>Pfeil, Stein oder Beil fliegt zum Ziel, bei einem Fehlschuss daran vorbei.</summary>
@@ -386,11 +511,11 @@ namespace DAO.Game
             if (planned.HasValue)
             {
                 var meters = reachable[planned.Value].Cost;
-                var cost = meters > 1 ? $", Angriff mit Nachteil {meters - 1}" : "";
+                var cost = meters > 1 ? $", Nachteil {meters - 1}" : "";
                 var attack = !waitingFor.Ready ? "Zum Schießen erst laden."
                     : targets > 0 ? "Roter Ring: von dort angreifen."
                     : "Von dort ist kein Angriff möglich.";
-                hud.ShowHint($"Feld gewählt: {meters} m{cost}. {attack} Nochmal klicken: nur laufen.");
+                hud.ShowHint($"Feld gewählt: {meters} m{cost}. {attack} Unten: beim Laufen handeln.");
             }
             else
             {
@@ -413,15 +538,24 @@ namespace DAO.Game
 
         void Update()
         {
-            if (waitingFor == null) return;
             var keys = Keyboard.current;
+            var mouse = Mouse.current;
+            if (stepping != null)
+            {
+                if (keys != null && (keys.spaceKey.wasPressedThisFrame || keys.escapeKey.wasPressedThisFrame))
+                    stepDone = true;
+                else if (mouse != null && !EventSystem.current.IsPointerOverGameObject())
+                    PointAtStep(mouse.position.ReadValue(), mouse.leftButton.wasPressedThisFrame);
+                return;
+            }
+
+            if (waitingFor == null) return;
             if (keys != null && keys.escapeKey.wasPressedThisFrame)
             {
                 if (dialogOpen) CancelPreview();
                 else if (planned.HasValue) Plan(null);
             }
 
-            var mouse = Mouse.current;
             if (mouse == null || EventSystem.current.IsPointerOverGameObject()) return;
             PointAt(mouse.position.ReadValue(), mouse.leftButton.wasPressedThisFrame);
         }

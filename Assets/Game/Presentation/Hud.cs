@@ -201,7 +201,9 @@ namespace DAO.Game
                         : $"{inProbe}W6 aus der Attacke, {dice.Black - inProbe}W6 neu";
                     text += $"\n<color=#A89C88><size=85%>Schwarz: {source}</size></color>";
                 }
-                if (plan.Meters > 0) text += $"\nLäuft vorher {plan.Meters} m";
+                text += plan.Meters > 0
+                    ? $"\nLäuft vorher {plan.Meters} m, danach kein Schritt"
+                    : "\nDanach ist ein Schritt (1 m) möglich";
                 // Ob das Ziel noch reagieren kann, hängt an seiner verdeckten INI.
                 summary.text = text;
             }
@@ -226,7 +228,7 @@ namespace DAO.Game
         /// sonst dient die Probe allein dem Tempo.
         /// </summary>
         public void ShowHandling(Combatant unit, string heading, string verb, int target, int delay, bool aiming,
-            Action<int> confirm, Action cancel)
+            int meters, Action<int> confirm, Action cancel)
         {
             OpenDialog(heading);
             var yellow = 0;
@@ -241,9 +243,12 @@ namespace DAO.Game
                     summary.text = $"Keine Probe nötig\n{Time(delay)}";
                     return;
                 }
-                var net = Battle.HandlingNet(unit, yellow);
+                var net = Battle.HandlingNet(unit, yellow, meters);
                 var fast = CombatRules.ReducedDelay(delay, yellow);
-                var text = $"Zielwert {target}, {Modifier(net)}\nChance <b>{Percent(Probe.Chance(target, net))}</b>";
+                var run = CombatRules.RunPenalty(meters);
+                var text = $"Zielwert {target}, {Modifier(net)}";
+                if (run > 0) text += $"\n<color=#A89C88><size=85%>Anlauf -{run}</size></color>";
+                text += $"\nChance <b>{Percent(Probe.Chance(target, net))}</b>";
                 text += $"\nGelingt: {(aiming ? "Vorteil 1, " : "")}{Time(fast)}";
                 text += $"\nMisslingt: {(aiming ? "kein Vorteil, " : "")}{Time(delay)}";
                 if (yellow > 0)
@@ -254,6 +259,7 @@ namespace DAO.Game
             Note(aiming
                 ? "Gelingt die Probe, gibt es Vorteil 1 auf den nächsten Schuss."
                 : "Das gelingt immer. Würfeln muss nur, wer schneller sein will.");
+            if (meters > 0) Note($"Dabei {meters} m laufen: Es gilt die höhere VZ, mindestens {CombatRules.MoveDelay}.");
             if (unit.FreeDice > 0) Note($"Freie Kampfwürfel: {unit.FreeDice}");
             DiceRow(YellowDie, "Gelb: VZ -1", () => yellow, v => yellow = v,
                 delay - CombatRules.ReducedDelay(delay, 99), Refresh);
@@ -288,7 +294,8 @@ namespace DAO.Game
 
             void Answer(ReactionKind kind) => done(new Reaction { Kind = kind, Dice = dice });
 
-            Note($"{defender.Name} steht bei INI {defender.Initiative}. Reagieren kostet Zeit auf dem Zeitstrahl.");
+            Note($"{defender.Name} steht bei INI {defender.Initiative}. Reagieren kostet Zeit auf dem Zeitstrahl. " +
+                 "Nach der Abwehr darfst du 1 m gehen.");
             var longest = canParry ? Math.Max(defender.Weapon.Delay, CombatRules.DodgeDelay) : CombatRules.DodgeDelay;
             DiceRow(YellowDie, "Gelb: VZ -1", () => dice.Yellow, v => dice.Yellow = v,
                 longest - CombatRules.ReducedDelay(longest, 99), Refresh);

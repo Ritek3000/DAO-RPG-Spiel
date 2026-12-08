@@ -30,8 +30,7 @@ namespace DAO.Rules
         public bool IsRanged => Attacker.Weapon.IsRanged;
         public int RangePenalty => IsRanged ? Distance / Math.Max(1, Attacker.Weapon.Range) : 0;
         public Cell From => Path[Path.Count - 1];
-        /// <summary>Ab dem zweiten Meter ein Nachteil je Meter.</summary>
-        public int RunPenalty => Math.Max(0, Meters - 1);
+        public int RunPenalty => CombatRules.RunPenalty(Meters);
         /// <summary>Alle Nachteile, die am Standort hängen.</summary>
         public int PositionPenalty => ReachPenalty + RunPenalty + Cover + RangePenalty;
         public int BaseDelay => Meters > 1
@@ -149,10 +148,44 @@ namespace DAO.Rules
         public List<Cell> Route(Combatant unit, Cell target) =>
             Grid.Trace(PathsFor(unit, unit.Speed), target);
 
+        /// <summary>Meter bis zum Zielfeld einer kombinierten Bewegung, ohne Ziel 0.</summary>
+        public int MetersTo(Combatant unit, Cell? to)
+        {
+            if (!to.HasValue || to.Value.Equals(unit.Position)) return 0;
+            if (!Reachable(unit).TryGetValue(to.Value, out var node))
+                throw new InvalidOperationException($"{unit.Name} kann {to.Value} nicht erreichen.");
+            return node.Cost;
+        }
+
+        /// <summary>
+        /// Der freie Schritt: 1 m nach der eigenen Abwehr, oder nach der eigenen Attacke, wenn man
+        /// sich davor nicht bewegt hat. Er kostet keine Zeit. Quelle: aktionen_reaktionen.md
+        /// </summary>
+        public IEnumerable<Cell> StepCells(Combatant unit) =>
+            PathsFor(unit, 1).Keys.Where(c => UnitAt(c) == null);
+
+        public bool CanStep(Combatant unit) => unit.MayStep && unit.Able && StepCells(unit).Any();
+
+        public void Step(Combatant unit, Cell target)
+        {
+            if (!CanStep(unit) || !StepCells(unit).Contains(target))
+                throw new InvalidOperationException($"{unit.Name} kann keinen Schritt nach {target} machen.");
+            unit.Position = target;
+            unit.MayStep = false;
+            Log.Add($"{unit.Name} macht einen Schritt.");
+        }
+
+        /// <summary>Mit der nächsten Handlung verfällt ein nicht genutzter Schritt.</summary>
+        void ForgetSteps()
+        {
+            foreach (var unit in Units) unit.MayStep = false;
+        }
+
         public void Move(Combatant unit, Cell target)
         {
             if (target.Equals(unit.Position) || !Reachable(unit).ContainsKey(target))
                 throw new InvalidOperationException($"{unit.Name} kann {target} nicht erreichen.");
+            ForgetSteps();
             unit.Position = target;
             unit.Initiative += CombatRules.MoveDelay;
             unit.FreeDice = 0; // gilt nur für die direkt folgende Aktion
@@ -162,6 +195,7 @@ namespace DAO.Rules
         /// <summary>Sich sammeln: Nachteile aus misslungenen Aktionen abschütteln.</summary>
         public void Collect(Combatant unit)
         {
+            ForgetSteps();
             var probe = Probe.Roll(dice, unit.Perception, unit.InitiativeAdvantage - unit.Wounds.Total);
             if (probe.Passed) unit.PenaltyDice = 0;
             unit.FreeDice = 0;
@@ -270,6 +304,10 @@ namespace DAO.Rules
             var defender = plan.Target;
             if (reaction.Kind != ReactionKind.Nichts && !CanReact(plan, attackDice)) reaction = Reaction.None;
             if (!CanDefend(plan, reaction.Kind)) reaction = Reaction.None;
+
+            ForgetSteps();
+            attacker.MayStep = plan.Meters == 0; // Bewegung vor oder nach der Attacke, nie beides
+            defender.MayStep = reaction.Kind != ReactionKind.Nichts; // bei der Abwehr nur danach
 
             var result = new AttackResult { Reaction = reaction.Kind };
             result.Attack = Probe.Roll(dice, attacker.AttackValue, plan.Net(attackDice));
