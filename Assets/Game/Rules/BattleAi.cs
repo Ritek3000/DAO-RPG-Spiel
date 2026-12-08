@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.Linq;
 
 namespace DAO.Rules
@@ -6,28 +7,20 @@ namespace DAO.Rules
     {
         public AttackPlan Attack;      // gesetzt: angreifen
         public CombatDice Dice;
-        public Cell? MoveTo;           // sonst: bewegen, sonst sich sammeln
-    }
+        public Cell? MoveTo;           // sonst: bewegen
+        public bool Load;              // sonst: nachladen
+        public bool DropAndDraw;       // sonst: Fernwaffe fallen lassen, Nahwaffe ziehen
+    }                                  // sonst: sich sammeln
 
     public static class BattleAi
     {
         public static AiChoice Choose(Battle battle, Combatant unit)
         {
             var enemies = battle.Units.Where(u => u.Able && u.Side != unit.Side).ToList();
+            if (unit.Weapon.IsRanged) return ChooseRanged(battle, unit, enemies);
 
-            var plan = enemies
-                .Select(e => battle.PlanAttack(unit, e))
-                .Where(p => p != null)
-                .OrderByDescending(p => p.Net(default))
-                .ThenByDescending(p => p.Target.Wounds.Total)
-                .FirstOrDefault();
-            if (plan != null)
-            {
-                var dice = new CombatDice();
-                var chance = Probe.Chance(unit.AttackValue, plan.Net(default));
-                if (chance >= 0.85) dice.Black = 1;
-                return new AiChoice { Attack = plan, Dice = dice };
-            }
+            var attack = BestAttack(battle, unit, enemies);
+            if (attack != null) return attack;
 
             // Außer Reichweite: so nah wie möglich an den nächsten Gegner heran.
             var all = battle.PathsFor(unit, int.MaxValue);
@@ -49,11 +42,49 @@ namespace DAO.Rules
             return new AiChoice();
         }
 
+        static AiChoice BestAttack(Battle battle, Combatant unit, List<Combatant> enemies)
+        {
+            var plan = enemies
+                .Select(e => battle.PlanAttack(unit, e))
+                .Where(p => p != null)
+                .OrderByDescending(p => p.Net(default))
+                .ThenByDescending(p => p.Target.Wounds.Total)
+                .FirstOrDefault();
+            if (plan == null) return null;
+
+            var dice = new CombatDice();
+            if (unit.Weapon.AllowsBlack && Probe.Chance(unit.AttackValue, plan.Net(default)) >= 0.85) dice.Black = 1;
+            return new AiChoice { Attack = plan, Dice = dice };
+        }
+
+        static AiChoice ChooseRanged(Battle battle, Combatant unit, List<Combatant> enemies)
+        {
+            // Kommt ein Nahkämpfer auf Schlagweite heran, wird zur Nahkampfwaffe gewechselt.
+            if (unit.Reserve != null && !unit.Reserve.IsRanged &&
+                enemies.Any(e => e.Position.DistanceTo(unit.Position) <= 2 && !e.Weapon.IsRanged))
+                return new AiChoice { DropAndDraw = true };
+            if (battle.CanLoad(unit)) return new AiChoice { Load = true };
+
+            var shot = BestAttack(battle, unit, enemies);
+            if (shot != null) return shot;
+
+            // Niemand zu sehen: auf das nächste Feld mit Sicht, sonst näher heran.
+            var spot = battle.Reachable(unit)
+                .Where(p => !p.Key.Equals(unit.Position))
+                .OrderBy(p => enemies.Any(e => battle.Grid.Cover(p.Key, e.Position).HasValue) ? 0 : 1)
+                .ThenBy(p => enemies.Min(e => p.Key.DistanceTo(e.Position)))
+                .ThenBy(p => p.Value.Cost)
+                .Select(p => (Cell?)p.Key)
+                .FirstOrDefault();
+            return new AiChoice { MoveTo = spot };
+        }
+
         public static Reaction ChooseReaction(Battle battle, AttackPlan plan, CombatDice attackDice)
         {
             if (!battle.CanReact(plan, attackDice)) return Reaction.None;
             var defender = plan.Target;
-            if (defender.CanParry && (!defender.CanDodge || defender.ParryValue >= defender.DodgeValue))
+            var parry = battle.CanDefend(plan, ReactionKind.Parade);
+            if (parry && (!defender.CanDodge || defender.ParryValue >= defender.DodgeValue))
                 return new Reaction { Kind = ReactionKind.Parade };
             return defender.CanDodge ? new Reaction { Kind = ReactionKind.Ausweichen } : Reaction.None;
         }

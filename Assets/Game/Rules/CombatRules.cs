@@ -23,6 +23,29 @@ namespace DAO.Rules
         public const int MoveDelay = 6;
         public const int DodgeDelay = 6;
         public const int CollectDelay = 6;
+        public const int AimDelay = 8;
+        public const int DropDelay = 1;      // Gegenstand fallen lassen
+
+        /// <summary>
+        /// Vor- (positiv) oder Nachteil auf die Fernkampfprobe: Größe abzüglich Deckung, ein
+        /// Nachteil je volle Reichweite, Bewegung des Ziels und Sicht. Quelle: fernkampf.md
+        /// </summary>
+        public static int RangedModifier(int sizeDelta, int cover, int distance, int range,
+            int targetMotion, int sight) =>
+            sizeDelta - cover - distance / Math.Max(1, range) + targetMotion - sight;
+
+        /// <summary>Nachteil beim Ausweichen vor Fernkampf, ohne den Vorteil durch Entfernung.</summary>
+        public static int RangedDodgePenalty(RangedKind kind)
+        {
+            switch (kind)
+            {
+                case RangedKind.Wurf: return 4;
+                case RangedKind.Schleuder: return 5;
+                case RangedKind.Schuss: return 6;
+                case RangedKind.Feuer: return 8;
+                default: return 0;
+            }
+        }
 
         /// <summary>Höchstens auf die Hälfte und nie unter 3.</summary>
         public static int ReducedDelay(int delay, int yellow)
@@ -55,6 +78,8 @@ namespace DAO.Rules
             var size = Math.Max(-1, Math.Min(1, sizeClass));
             switch (reach)
             {
+                case Reach.Fern: // kein Nahkampf
+                    return new int[0];
                 case Reach.Kurz:
                     return size < 0 ? new[] { 0 } : size == 0 ? new[] { 0, 1 } : new[] { 1, 0 };
                 case Reach.Mittel:

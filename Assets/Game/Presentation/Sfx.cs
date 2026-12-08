@@ -8,7 +8,7 @@ namespace DAO.Game
     {
         const int Rate = 22050;
         readonly AudioSource source;
-        public readonly AudioClip Step, Swing, Hit, Block, Fall, Click, Win, Lose;
+        public readonly AudioClip Step, Swing, Hit, Block, Fall, Click, Win, Lose, Twang, Reload;
 
         public Sfx(AudioSource source)
         {
@@ -25,6 +25,8 @@ namespace DAO.Game
             Click = Make("Klick", 0.04f, t => Sine(700, t) * 0.2f * Decay(t, 60));
             Win = Make("Sieg", 0.9f, t => Sine(t < 0.2f ? 392 : t < 0.4f ? 494 : 587, t) * 0.25f * Decay(t, 2));
             Lose = Make("Niederlage", 0.9f, t => Sine(t < 0.3f ? 220 : t < 0.6f ? 185 : 147, t) * 0.3f * Decay(t, 2));
+            Twang = Make("Sehne", 0.25f, t => (Sine(240 - 180 * t, t) * 0.4f + Noise() * 0.1f) * Decay(t, 14));
+            Reload = Make("Laden", 0.3f, t => Noise() * (Mathf.Sin(t * 75) > 0.7f ? 0.18f : 0.02f) * Decay(t, 5));
         }
 
         public void Play(AudioClip clip) => source.PlayOneShot(clip);

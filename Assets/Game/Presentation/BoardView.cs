@@ -20,11 +20,14 @@ namespace DAO.Game
         const float Depth = 0.3f;
 
         readonly Grid grid;
+        readonly Transform parent;
+        GameObject sight;
         readonly Dictionary<Cell, TileView> tiles = new Dictionary<Cell, TileView>();
 
         public BoardView(Grid grid, Transform parent)
         {
             this.grid = grid;
+            this.parent = parent;
             var random = new System.Random(3);
             // Knapp unter den Feldern, damit die Fugen nicht als schwarze Gräben erscheinen.
             Palette.Shape(PrimitiveType.Cube, "Erdboden", parent,
@@ -71,6 +74,21 @@ namespace DAO.Game
         public void Clear()
         {
             foreach (var tile in tiles.Values) tile.Tint(tile.Base);
+            if (sight != null) sight.SetActive(false);
+        }
+
+        /// <summary>Schussbahn zwischen zwei Figuren, bis zum nächsten Clear.</summary>
+        public void ShowSight(Cell from, Cell to, Color color)
+        {
+            if (sight == null)
+                sight = Palette.Shape(PrimitiveType.Cube, "Schussbahn", parent, Vector3.zero, Vector3.one, color);
+            var start = Surface(from) + Vector3.up * 1.05f;
+            var end = Surface(to) + Vector3.up * 1.05f;
+            sight.transform.position = (start + end) / 2;
+            sight.transform.rotation = Quaternion.LookRotation(end - start);
+            sight.transform.localScale = new Vector3(0.025f, 0.025f, Vector3.Distance(start, end));
+            sight.GetComponent<Renderer>().sharedMaterial = Palette.Mat(color);
+            sight.SetActive(true);
         }
 
         public void Tint(Cell cell, Color color)

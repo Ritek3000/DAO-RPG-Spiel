@@ -74,6 +74,24 @@ namespace DAO.Rules
             return true;
         }
 
+        /// <summary>
+        /// Sicht für den Fernkampf: null, wenn eine Mauer (auch ihre Ecke) oder eine Stufe, die beide
+        /// um zwei Ebenen überragt, die Linie versperrt. Sonst die Stufen Deckung: 1, wenn direkt vor
+        /// dem Ziel eine Kiste oder Kante steht, über die der Schütze nicht hinwegschaut.
+        /// </summary>
+        public int? Cover(Cell from, Cell to)
+        {
+            var highest = Math.Max(Height(from), Height(to)) + 1;
+            var cover = 0;
+            foreach (var cell in Between(from, to))
+            {
+                if (Tile(cell) == '#' || Height(cell) > highest) return null;
+                var top = Height(cell) + (Tile(cell) == 'o' ? 1 : 0);
+                if (cell.DistanceTo(to) == 1 && top > Height(to) && top >= Height(from)) cover = 1;
+            }
+            return cover;
+        }
+
         /// <summary>Felder zwischen zwei Feldern. Geht die Linie genau durch eine Ecke, zählen beide Nachbarn.</summary>
         static IEnumerable<Cell> Between(Cell from, Cell to)
         {

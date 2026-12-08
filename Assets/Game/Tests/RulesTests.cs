@@ -233,6 +233,8 @@ namespace DAO.Rules.Tests
                 battle.Resolve(choice.Attack, choice.Dice,
                     BattleAi.ChooseReaction(battle, choice.Attack, choice.Dice));
             else if (choice.MoveTo.HasValue) battle.Move(unit, choice.MoveTo.Value);
+            else if (choice.Load) battle.Load(unit);
+            else if (choice.DropAndDraw) battle.SwitchWeapon(unit, true);
             else battle.Collect(unit);
         }
 

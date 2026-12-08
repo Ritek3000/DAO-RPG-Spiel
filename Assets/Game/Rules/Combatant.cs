@@ -4,7 +4,9 @@ namespace DAO.Rules
 {
     public enum Area { Geist, Koerper, Seele }
     public enum Side { Helden, Gegner }
-    public enum Reach { Kurz, Mittel, Hoch }
+    public enum Reach { Kurz, Mittel, Hoch, Fern }
+    /// <summary>Waffenarten im Fernkampf, Quelle: fernkampf.md</summary>
+    public enum RangedKind { Keine, Wurf, Schleuder, Schuss, Feuer }
 
     /// <summary>Quelle: spielregeln/kampf_bewegung/schaden_wunden.md</summary>
     public sealed class WoundTrack
@@ -46,7 +48,7 @@ namespace DAO.Rules
         }
     }
 
-    /// <summary>Werte aus spielwelt/waren_dienste/schilde.md</summary>
+    /// <summary>Werte aus spielwelt/waren_dienste/schilde.md und fernkampf.md</summary>
     public sealed class Weapon
     {
         public string Name;
@@ -60,6 +62,21 @@ namespace DAO.Rules
         public double DexterityShare = 1.0 / 3;
         public double StrengthShare = 1.0 / 3;
         public Reach Reach = Reach.Mittel;
+
+        // Fernkampf
+        public RangedKind Kind;
+        public int Range;              // fern (n): so viele Meter ohne Nachteil
+        public int LoadDelay;          // VZ (Laden)
+        public int? DrawTime;          // VZ (Ziehen) aus der Waffentabelle, sonst die halbe VZ
+        public bool NoSheath;          // ohne Scheide dauern Ziehen und Wegstecken doppelt
+
+        public bool IsRanged => Kind != RangedKind.Keine;
+        public bool NeedsLoading =>
+            Kind == RangedKind.Schleuder || Kind == RangedKind.Schuss || Kind == RangedKind.Feuer;
+        /// <summary>Starke Attacken gehen nicht mit Schusswaffen (attacke_parade.md).</summary>
+        public bool AllowsBlack => Kind != RangedKind.Schuss;
+        public int DrawDelay => (DrawTime ?? (Delay + 1) / 2) * (NoSheath ? 2 : 1);
+        public int StowDelay => Delay * (NoSheath ? 2 : 1);
 
         public string DamageText =>
             DamageBonus == 0 ? $"{DiceCount}W{DiceSides}" : $"{DiceCount}W{DiceSides}+{DamageBonus}";
@@ -87,16 +104,41 @@ namespace DAO.Rules
             Name = "Knüppel", Delay = 9, DiceSides = 8, DamageBonus = 2,
             ParryBonus = 0, Reach = Reach.Mittel
         };
+
+        public static Weapon ShortBow() => new Weapon
+        {
+            Name = "Kurzbogen", Delay = 8, LoadDelay = 12, DiceSides = 10, AttackBonus = 3,
+            Reach = Reach.Fern, Kind = RangedKind.Schuss, Range = 12, NoSheath = true,
+            AgilityShare = 0.25, DexterityShare = 0.5, StrengthShare = 0.25
+        };
+
+        public static Weapon Sling() => new Weapon
+        {
+            Name = "Schleuder", Delay = 10, LoadDelay = 6, DiceSides = 8,
+            Reach = Reach.Fern, Kind = RangedKind.Schleuder, Range = 12,
+            AgilityShare = 0.2, DexterityShare = 0.4, StrengthShare = 0.4
+        };
+
+        public static Weapon ThrowingAxe() => new Weapon
+        {
+            Name = "Wurfbeil", Delay = 8, DrawTime = 4, DiceCount = 2, DiceSides = 4, DamageBonus = 2,
+            AttackBonus = 4, Reach = Reach.Fern, Kind = RangedKind.Wurf, Range = 6,
+            AgilityShare = 0.25, DexterityShare = 0.25, StrengthShare = 0.5
+        };
     }
 
     public sealed class Combatant
     {
         public string Name;
         public Side Side;
-        public Weapon Weapon;
+        public Weapon Weapon;               // in der Hand
+        public Weapon Reserve;              // zweite Waffe am Gürtel oder auf dem Rücken
 
         public int Agility = 10, Dexterity = 10, Strength = 10, Constitution = 10, Perception = 10;
-        public int WeaponSkill;
+        public int Intuition = 10, Will = 10;
+        public int WeaponSkill;             // Fertigkeit für die Nahkampfwaffe
+        public int RangedSkill;             // Fertigkeit für die Fernkampfwaffe
+        public int SleightOfHand;           // Fertigkeit Fingerfertigkeit
         public int Evasion;                 // Fertigkeit Gewandtheit
         public int InitiativeAdvantage;
         public int Protection;
@@ -112,17 +154,27 @@ namespace DAO.Rules
         public int Initiative;
         public int PenaltyDice;             // Nachteile für die nächste Probe
         public int FreeDice;                // aus weißen Kampfwürfeln
+        public bool Loaded;                 // Schleuder-, Schuss- und Feuerwaffen
+        public bool Aimed;                  // Vorteil durch Zielen für den nächsten Schuss
 
         public bool Able => !Wounds.Incapacitated;
-        public bool CanDodge => !FixedAttack.HasValue;
+        public bool IsCreature => FixedAttack.HasValue;
+        public bool CanDodge => !IsCreature;
+        /// <summary>Die Waffe in der Hand kann sofort benutzt werden.</summary>
+        public bool Ready => !Weapon.NeedsLoading || Loaded;
         public bool CanParry => Weapon.ParryBonus.HasValue;
 
         public int BodyStrength => FixedBodyStrength ??
             (int)Math.Round((2 * Constitution + Strength) / 10.0, MidpointRounding.AwayFromZero);
 
         int AttributeBase => Weapon.AttributeBase(Agility, Dexterity, Strength);
-        public int AttackValue => FixedAttack ?? AttributeBase + WeaponSkill + Weapon.AttackBonus;
+        public int AttackValue => FixedAttack ??
+            AttributeBase + (Weapon.IsRanged ? RangedSkill : WeaponSkill) + Weapon.AttackBonus;
         public int ParryValue => FixedParry ?? AttributeBase + WeaponSkill + (Weapon.ParryBonus ?? 0);
         public int DodgeValue => Agility + Evasion;
+        /// <summary>Gegen Fernkampf zählt Intuition statt Beweglichkeit.</summary>
+        public int RangedDodgeValue => Intuition + Evasion;
+        public int HandlingValue => Dexterity + SleightOfHand;   // laden und ziehen
+        public int AimValue => Will + RangedSkill;
     }
 }

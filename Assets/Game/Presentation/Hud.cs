@@ -23,7 +23,6 @@ namespace DAO.Game
         readonly Transform canvas;
         readonly RectTransform timeline, cardBox, actions, dialog;
         readonly TextMeshProUGUI banner, card, log, hint;
-        Action onCollect;
 
         public Hud(Transform parent)
         {
@@ -64,7 +63,6 @@ namespace DAO.Game
             Place(actions, new Vector2(0.5f, 0), new Vector2(0, 20), new Vector2(620, 100));
             Column(actions, 14, 8);
             hint = Label(actions, "", 19, Palette.Text, TextAlignmentOptions.Center);
-            MakeButton(actions, $"Sich sammeln (VZ {CombatRules.CollectDelay})", () => onCollect?.Invoke());
             actions.gameObject.SetActive(false);
 
             dialog = Box("Dialog", canvas, Palette.Panel);
@@ -112,9 +110,25 @@ namespace DAO.Game
             var lines = new List<string> { $"<b><size=125%>{unit.Name}</size></b>" };
             if (unit.Side == Side.Helden)
             {
-                lines.Add($"{unit.Weapon.Name}: {unit.Weapon.DamageText} Schaden, VZ {unit.Weapon.Delay}");
-                lines.Add($"Attacke {unit.AttackValue} · Parade {unit.ParryValue}" +
-                          (unit.CanDodge ? $" · Ausweichen {unit.DodgeValue}" : ""));
+                var weapon = unit.Weapon;
+                var line = $"{weapon.Name}: {weapon.DamageText} Schaden, VZ {weapon.Delay}";
+                if (weapon.IsRanged)
+                {
+                    line += weapon.NeedsLoading ? $", laden {weapon.LoadDelay}" : $", ziehen {weapon.DrawDelay}";
+                    lines.Add(line);
+                    lines.Add($"fern ({weapon.Range} m) · Fernkampf {unit.AttackValue}");
+                    lines.Add($"Ausweichen {unit.DodgeValue}, gegen Fernkampf {unit.RangedDodgeValue}");
+                    var state = !weapon.NeedsLoading ? "" : unit.Loaded ? "Geladen" : "<color=#E2654B>Nicht geladen</color>";
+                    if (unit.Aimed) state += (state.Length > 0 ? " · " : "") + "<color=#E0A84A>Gezielt (Vorteil 1)</color>";
+                    if (state.Length > 0) lines.Add(state);
+                }
+                else
+                {
+                    lines.Add(line);
+                    lines.Add($"Attacke {unit.AttackValue}" + (unit.CanParry ? $" · Parade {unit.ParryValue}" : "") +
+                              (unit.CanDodge ? $" · Ausweichen {unit.DodgeValue}" : ""));
+                }
+                if (unit.Reserve != null) lines.Add($"<color=#A89C88>Zweite Waffe: {unit.Reserve.Name}</color>");
                 lines.Add($"Schutz {unit.Protection} · Körperkraft {unit.BodyStrength} · GS {unit.Speed} m");
                 lines.Add($"{Initiative(unit)} · Wunden <b>{unit.Wounds.Total}</b> von 5");
                 if (unit.PenaltyDice > 0) lines.Add($"<color=#E2654B>Nachteile auf die nächste Probe: {unit.PenaltyDice}</color>");
@@ -127,9 +141,19 @@ namespace DAO.Game
             card.text = string.Join("\n", lines);
         }
 
-        public void ShowActions(Action collect)
+        /// <summary>Die Handlungen, die außer Bewegen und Angreifen gerade möglich sind.</summary>
+        public void ShowActions(IList<(string label, Action run)> options)
         {
-            onCollect = collect;
+            foreach (var button in actions.GetComponentsInChildren<Button>(true))
+            {
+                button.gameObject.SetActive(false);
+                UnityEngine.Object.Destroy(button.gameObject);
+            }
+            foreach (var option in options)
+            {
+                var run = option.run;
+                MakeButton(actions, option.label, () => run(), 40, 18);
+            }
             actions.gameObject.SetActive(true);
         }
 
@@ -141,8 +165,9 @@ namespace DAO.Game
 
         public void ShowAttack(AttackPlan plan, Action<CombatDice> confirm, Action cancel)
         {
-            OpenDialog($"{plan.Attacker.Name} attackiert {plan.Target.Name}");
             var attacker = plan.Attacker;
+            var thrown = attacker.Weapon.Kind == RangedKind.Wurf;
+            OpenDialog($"{attacker.Name} {Verb(plan)} {plan.Target.Name}");
             var dice = new CombatDice();
             TextMeshProUGUI summary = null;
 
@@ -151,6 +176,10 @@ namespace DAO.Game
                 var net = plan.Net(dice);
                 var reasons = new List<string>();
                 if (plan.SizeModifier != 0) reasons.Add($"Größe {plan.SizeModifier:+0;-0}");
+                if (plan.Cover > 0) reasons.Add($"Deckung -{plan.Cover}");
+                if (plan.RangePenalty > 0) reasons.Add($"{plan.Distance} m weit -{plan.RangePenalty}");
+                if (plan.SightPenalty > 0) reasons.Add($"Licht -{plan.SightPenalty}");
+                if (plan.AimBonus > 0) reasons.Add($"Gezielt +{plan.AimBonus}");
                 if (attacker.Wounds.Total > 0) reasons.Add($"Wunden -{attacker.Wounds.Total}");
                 if (attacker.PenaltyDice > 0) reasons.Add($"Fehlschlag zuvor -{attacker.PenaltyDice}");
                 if (plan.ReachPenalty > 0) reasons.Add($"Reichweite -{plan.ReachPenalty}");
@@ -163,6 +192,7 @@ namespace DAO.Game
                 if (reasons.Count > 0) text += $"\n<color=#A89C88><size=85%>{string.Join(", ", reasons)}</size></color>";
                 text += $"\nTrefferchance <b>{Percent(Probe.Chance(attacker.AttackValue, net))}</b>";
                 text += $"\nVZ {CombatRules.ReducedDelay(plan.BaseDelay, dice.Yellow)}, fertig bei INI {plan.EndsAt(dice)}";
+                if (plan.FollowUpDelay > 0) text += $", danach +{plan.FollowUpDelay} zum Ziehen";
                 text += $"\nSchaden {attacker.Weapon.DamageText}" + (dice.Black > 0 ? $" + {dice.Black}W6" : "");
                 var inProbe = plan.BlackInProbe(dice);
                 if (dice.Black > 0)
@@ -180,14 +210,16 @@ namespace DAO.Game
             Note("Kampfwürfel: jeder ist ein Nachteil (W6) auf die Probe." +
                  (attacker.FreeDice > 0 ? $" Davon frei: {attacker.FreeDice} (nicht für Weiß)." : ""));
             DiceRow(BlueDie, "Blau: Abwehr erschweren", () => dice.Blue, v => dice.Blue = v, MaxDice, Refresh);
-            DiceRow(BlackDie, "Schwarz: Wurf als Schaden", () => dice.Black, v => dice.Black = v, MaxDice, Refresh);
+            if (attacker.Weapon.AllowsBlack)
+                DiceRow(BlackDie, "Schwarz: Wurf als Schaden", () => dice.Black, v => dice.Black = v, MaxDice, Refresh);
+            else Note("Mit Schusswaffen gibt es keine schwarzen Würfel.");
             DiceRow(YellowDie, "Gelb: VZ -1", () => dice.Yellow, v => dice.Yellow = v,
                 plan.BaseDelay - CombatRules.ReducedDelay(plan.BaseDelay, 99), Refresh);
             DiceRow(WhiteDie, "Weiß: freier Würfel danach", () => dice.White, v => dice.White = v, MaxDice, Refresh);
             DiceRow(OrangeDie, "Orange: stört seine Abwehr", () => dice.Orange, v => dice.Orange = v, MaxDice, Refresh);
 
             summary = Label(dialog, "", 19, Palette.Text);
-            MakeButton(dialog, "Attacke!", () => confirm(dice), 54, 25);
+            MakeButton(dialog, !plan.IsRanged ? "Attacke!" : thrown ? "Werfen!" : "Schuss!", () => confirm(dice), 54, 25);
             MakeButton(dialog, "Abbrechen (Esc)", () => cancel(), 40, 18);
             Refresh();
         }
@@ -195,14 +227,15 @@ namespace DAO.Game
         public void ShowReaction(Battle battle, AttackPlan plan, Action<Reaction> done)
         {
             var defender = plan.Target;
-            OpenDialog($"{plan.Attacker.Name} attackiert {defender.Name}!");
+            OpenDialog($"{plan.Attacker.Name} {Verb(plan)} {defender.Name}!");
             var dice = new CombatDice();
             Button parry = null, dodge = null;
+            var canParry = battle.CanDefend(plan, ReactionKind.Parade);
 
             void Describe(Button button, ReactionKind kind, int delay)
             {
                 var net = battle.DefenseNet(plan, new Reaction { Kind = kind, Dice = dice });
-                var chance = Probe.Chance(battle.DefenseTarget(defender, kind), net);
+                var chance = Probe.Chance(battle.DefenseTarget(plan, kind), net);
                 var after = defender.Initiative + CombatRules.ReducedDelay(delay, dice.Yellow);
                 button.GetComponentInChildren<TextMeshProUGUI>().text =
                     $"{kind}: {Percent(chance)} · danach INI {after}";
@@ -210,21 +243,22 @@ namespace DAO.Game
 
             void Refresh()
             {
-                Describe(parry, ReactionKind.Parade, defender.Weapon.Delay);
+                if (canParry) Describe(parry, ReactionKind.Parade, defender.Weapon.Delay);
                 Describe(dodge, ReactionKind.Ausweichen, CombatRules.DodgeDelay);
             }
 
             void Answer(ReactionKind kind) => done(new Reaction { Kind = kind, Dice = dice });
 
             Note($"{defender.Name} steht bei INI {defender.Initiative}. Reagieren kostet Zeit auf dem Zeitstrahl.");
-            var longest = Math.Max(defender.Weapon.Delay, CombatRules.DodgeDelay);
+            var longest = canParry ? Math.Max(defender.Weapon.Delay, CombatRules.DodgeDelay) : CombatRules.DodgeDelay;
             DiceRow(YellowDie, "Gelb: VZ -1", () => dice.Yellow, v => dice.Yellow = v,
                 longest - CombatRules.ReducedDelay(longest, 99), Refresh);
             DiceRow(WhiteDie, "Weiß: freier Würfel danach", () => dice.White, v => dice.White = v, MaxDice, Refresh);
             DiceRow(OrangeDie, "Orange: stört den Angreifer", () => dice.Orange, v => dice.Orange = v, MaxDice, Refresh);
 
-            parry = MakeButton(dialog, "", () => Answer(ReactionKind.Parade), 52);
-            parry.interactable = defender.CanParry;
+            parry = MakeButton(dialog, plan.IsRanged ? "Parade: nicht gegen Fernkampf" : "Parade: nicht mit dieser Waffe",
+                () => Answer(ReactionKind.Parade), 52);
+            parry.interactable = canParry;
             dodge = MakeButton(dialog, "", () => Answer(ReactionKind.Ausweichen), 52);
             dodge.interactable = defender.CanDodge;
             MakeButton(dialog, $"Nichts tun · bleibt bei INI {defender.Initiative}", () => done(Reaction.None), 40, 18);
@@ -248,6 +282,10 @@ namespace DAO.Game
                 Palette.Text, TextAlignmentOptions.Center);
             MakeButton(panel, "Noch einmal", () => restart(), 56, 26);
         }
+
+        static string Verb(AttackPlan plan) =>
+            !plan.IsRanged ? "attackiert"
+            : plan.Attacker.Weapon.Kind == RangedKind.Wurf ? "wirft auf" : "schießt auf";
 
         void OpenDialog(string heading)
         {

@@ -17,6 +17,8 @@ namespace DAO.Game
         TextMeshPro label;
         Camera view;
         bool fallen;
+        Transform hand;            // die Waffe in der Hand
+        Weapon shown;
 
         public static UnitView Create(Combatant unit, Transform parent, Camera view)
         {
@@ -46,12 +48,6 @@ namespace DAO.Game
             Part(PrimitiveType.Sphere, new Vector3(0, 1.35f, -0.03f), new Vector3(0.32f, 0.2f, 0.32f),
                 unit.Side == Side.Helden ? Palette.Metal : Palette.Wood);
 
-            var club = unit.Side == Side.Gegner;
-            var length = unit.Weapon.Reach == Reach.Kurz ? 0.5f : 0.8f;
-            var weapon = Part(PrimitiveType.Cube, new Vector3(0.32f, 0.82f, 0.18f),
-                new Vector3(club ? 0.12f : 0.07f, length, club ? 0.12f : 0.04f), club ? Palette.Wood : Palette.Metal);
-            weapon.localRotation = Quaternion.Euler(38, 0, -8);
-
             var body = gameObject.AddComponent<CapsuleCollider>();
             body.center = new Vector3(0, 0.75f, 0);
             body.radius = 0.34f;
@@ -65,6 +61,50 @@ namespace DAO.Game
 
         Transform Part(PrimitiveType type, Vector3 position, Vector3 scale, Color color) =>
             Palette.Shape(type, "Teil", figure, position, scale, color).transform;
+
+        /// <summary>Baut die Waffe neu, wenn die Figur eine andere in der Hand hält.</summary>
+        void ShowWeapon()
+        {
+            if (shown == Unit.Weapon) return;
+            shown = Unit.Weapon;
+            if (hand != null) Destroy(hand.gameObject);
+            hand = new GameObject("Waffe").transform;
+            hand.SetParent(figure, false);
+            hand.localPosition = new Vector3(0.32f, 0.82f, 0.18f);
+
+            switch (shown.Kind)
+            {
+                case RangedKind.Schuss:
+                    Held(PrimitiveType.Cube, Vector3.zero, new Vector3(0.06f, 0.34f, 0.07f), Palette.Wood, 0);
+                    Held(PrimitiveType.Cube, new Vector3(0, 0.3f, -0.05f), new Vector3(0.045f, 0.34f, 0.05f), Palette.Wood, -22);
+                    Held(PrimitiveType.Cube, new Vector3(0, -0.3f, -0.05f), new Vector3(0.045f, 0.34f, 0.05f), Palette.Wood, 22);
+                    Held(PrimitiveType.Cube, new Vector3(0, 0, -0.12f), new Vector3(0.012f, 0.9f, 0.012f), Palette.Text, 0);
+                    break;
+                case RangedKind.Schleuder:
+                    Held(PrimitiveType.Cube, new Vector3(0, -0.18f, 0), new Vector3(0.025f, 0.42f, 0.025f), Palette.Text, 0);
+                    Held(PrimitiveType.Sphere, new Vector3(0, -0.42f, 0), Vector3.one * 0.13f, Palette.Wall, 0);
+                    break;
+                case RangedKind.Wurf:
+                    Held(PrimitiveType.Cube, Vector3.zero, new Vector3(0.06f, 0.44f, 0.06f), Palette.Wood, 25);
+                    Held(PrimitiveType.Cube, new Vector3(0, 0.2f, 0.12f), new Vector3(0.05f, 0.18f, 0.2f), Palette.Metal, 25);
+                    break;
+                default:
+                    var club = shown.Name == "Knüppel";
+                    var length = shown.Reach == Reach.Kurz ? 0.5f : 0.8f;
+                    var blade = Held(PrimitiveType.Cube, Vector3.zero,
+                        new Vector3(club ? 0.12f : 0.07f, length, club ? 0.12f : 0.04f),
+                        club ? Palette.Wood : Palette.Metal, 0);
+                    blade.localRotation = Quaternion.Euler(38, 0, -8);
+                    break;
+            }
+        }
+
+        Transform Held(PrimitiveType type, Vector3 position, Vector3 scale, Color color, float tilt)
+        {
+            var part = Palette.Shape(type, "Teil", hand, position, scale, color).transform;
+            part.localRotation = Quaternion.Euler(tilt, 0, 0);
+            return part;
+        }
 
         TextMeshPro NewText(string name, float size)
         {
@@ -82,6 +122,7 @@ namespace DAO.Game
 
         public void Refresh()
         {
+            if (!fallen) ShowWeapon();
             // Die Wunden der Gegner bleiben verdeckt.
             var wounds = Unit.Side == Side.Helden ? Unit.Wounds.Total : 0;
             label.text = wounds == 0 ? Unit.Name : $"{Unit.Name}\n<color=#E2654B><size=85%>Wunden {wounds}/5</size></color>";
@@ -132,6 +173,14 @@ namespace DAO.Game
             var direction = transform.position - from;
             direction.y = 0;
             yield return Nudge(direction.normalized * 0.18f, 6);
+        }
+
+        /// <summary>Zur Seite, quer zur Richtung des Angriffs.</summary>
+        public IEnumerator Sidestep(Vector3 from)
+        {
+            var direction = transform.position - from;
+            direction.y = 0;
+            yield return Nudge(Vector3.Cross(Vector3.up, direction.normalized) * 0.45f, 2.5f);
         }
 
         IEnumerator Nudge(Vector3 offset, float speed)

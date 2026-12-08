@@ -21,6 +21,14 @@ namespace DAO.Rules
         public int Meters;
         public int ReachPenalty;
 
+        // Nur im Fernkampf gesetzt
+        public int Distance;
+        public int Cover;
+        public int SightPenalty;
+        public int AimBonus;
+
+        public bool IsRanged => Attacker.Weapon.IsRanged;
+        public int RangePenalty => IsRanged ? Distance / Math.Max(1, Attacker.Weapon.Range) : 0;
         public Cell From => Path[Path.Count - 1];
         /// <summary>Ab dem zweiten Meter ein Nachteil je Meter.</summary>
         public int RunPenalty => Math.Max(0, Meters - 1);
@@ -29,8 +37,13 @@ namespace DAO.Rules
             : Attacker.Weapon.Delay;
         public int SizeModifier => Target.SizeClass - Attacker.SizeClass;
 
+        /// <summary>Alles am Ziel und an der Umgebung. Wer im Kampf steht, bewegt sich ±0.</summary>
+        int Situation => IsRanged
+            ? CombatRules.RangedModifier(SizeModifier, Cover, Distance, Attacker.Weapon.Range, 0, SightPenalty) + AimBonus
+            : SizeModifier;
+
         public int Net(CombatDice dice) =>
-            SizeModifier
+            Situation
             - Attacker.Wounds.Total
             - Attacker.PenaltyDice
             - ReachPenalty
@@ -39,6 +52,16 @@ namespace DAO.Rules
 
         public int EndsAt(CombatDice dice) =>
             Attacker.Initiative + CombatRules.ReducedDelay(BaseDelay, dice.Yellow);
+
+        /// <summary>Nach jedem Wurf muss die nächste Waffe gezogen werden.</summary>
+        public int FollowUpDelay => Attacker.Weapon.Kind == RangedKind.Wurf ? Attacker.Weapon.DrawDelay : 0;
+
+        /// <summary>Verbotene Würfel entfallen.</summary>
+        public CombatDice Allowed(CombatDice dice)
+        {
+            if (!Attacker.Weapon.AllowsBlack) dice.Black = 0;
+            return dice;
+        }
 
         /// <summary>
         /// So viele schwarze Würfel liegen in der Attacke-Probe, ihr Ergebnis zählt als Schaden.
@@ -63,9 +86,11 @@ namespace DAO.Rules
         public bool Hit;               // getroffen und nicht abgewehrt
     }
 
-    public sealed class Battle
+    public sealed partial class Battle
     {
         public readonly Grid Grid;
+        /// <summary>Nachteil durch Licht und Wetter, wirkt bisher nur im Fernkampf.</summary>
+        public int SightPenalty;
         public readonly List<Combatant> Units = new List<Combatant>();
         public readonly List<string> Log = new List<string>();
         readonly IDice dice;
@@ -153,6 +178,7 @@ namespace DAO.Rules
         public AttackPlan PlanAttack(Combatant attacker, Combatant target)
         {
             if (!target.Able || target.Side == attacker.Side) return null;
+            if (attacker.Weapon.IsRanged) return PlanShot(attacker, target);
             // Alle Wege, weil ein Weg durch Verbündete hindurchführen darf.
             var paths = PathsFor(attacker, attacker.Speed);
             AttackPlan best = null;
@@ -181,11 +207,34 @@ namespace DAO.Rules
             return best;
         }
 
+        /// <summary>Geschossen und geworfen wird vom jetzigen Feld aus.</summary>
+        AttackPlan PlanShot(Combatant attacker, Combatant target)
+        {
+            var cover = Grid.Cover(attacker.Position, target.Position);
+            if (!cover.HasValue || !attacker.Ready) return null;
+            return new AttackPlan
+            {
+                Attacker = attacker, Target = target, Path = new List<Cell> { attacker.Position },
+                Distance = attacker.Position.DistanceTo(target.Position), Cover = cover.Value,
+                SightPenalty = SightPenalty, AimBonus = attacker.Aimed ? 1 : 0
+            };
+        }
+
         public bool CanReact(AttackPlan plan, CombatDice attackDice) =>
             plan.Target.Able && CombatRules.ReactsInTime(plan.Target.Initiative, plan.EndsAt(attackDice));
 
-        public int DefenseTarget(Combatant defender, ReactionKind kind) =>
-            kind == ReactionKind.Ausweichen ? defender.DodgeValue : defender.ParryValue;
+        /// <summary>Fernkampf lässt sich nicht parieren.</summary>
+        public bool CanDefend(AttackPlan plan, ReactionKind kind)
+        {
+            if (kind == ReactionKind.Parade) return !plan.IsRanged && plan.Target.CanParry;
+            return kind != ReactionKind.Ausweichen || plan.Target.CanDodge;
+        }
+
+        public int DefenseTarget(AttackPlan plan, ReactionKind kind)
+        {
+            if (kind != ReactionKind.Ausweichen) return plan.Target.ParryValue;
+            return plan.IsRanged ? plan.Target.RangedDodgeValue : plan.Target.DodgeValue;
+        }
 
         /// <summary>Nachteile der Verteidigung ohne die blauen Würfel des Angreifers (die sind verdeckt).</summary>
         public int DefenseNet(AttackPlan plan, Reaction reaction)
@@ -193,11 +242,15 @@ namespace DAO.Rules
             var defender = plan.Target;
             var net = -defender.Wounds.Total - defender.PenaltyDice - reaction.Dice.Disadvantage(defender.FreeDice);
             if (reaction.Kind == ReactionKind.Parade)
-                net -= CombatRules.Crowding(defender.SizeClass, defender.Weapon.Reach,
+                return net - CombatRules.Crowding(defender.SizeClass, defender.Weapon.Reach,
                     plan.From.DistanceTo(defender.Position));
+
+            // Je weiter der Schütze entfernt ist, desto leichter das Ausweichen.
+            if (plan.IsRanged)
+                net += plan.RangePenalty - CombatRules.RangedDodgePenalty(plan.Attacker.Weapon.Kind);
             // Kein Platz zum Ausweichen. Das Startfeld des Angreifers wird frei, sein Zielfeld nicht.
-            else if (!Grid.Neighbours(defender.Position).Any(c =>
-                         !c.Equals(plan.From) && (UnitAt(c) == null || UnitAt(c) == plan.Attacker)))
+            if (!Grid.Neighbours(defender.Position).Any(c =>
+                    !c.Equals(plan.From) && (UnitAt(c) == null || UnitAt(c) == plan.Attacker)))
                 net -= 2;
             return net;
         }
@@ -209,9 +262,9 @@ namespace DAO.Rules
         {
             var attacker = plan.Attacker;
             var defender = plan.Target;
+            attackDice = plan.Allowed(attackDice);
             if (reaction.Kind != ReactionKind.Nichts && !CanReact(plan, attackDice)) reaction = Reaction.None;
-            if (reaction.Kind == ReactionKind.Parade && !defender.CanParry) reaction = Reaction.None;
-            if (reaction.Kind == ReactionKind.Ausweichen && !defender.CanDodge) reaction = Reaction.None;
+            if (!CanDefend(plan, reaction.Kind)) reaction = Reaction.None;
 
             var result = new AttackResult { Reaction = reaction.Kind };
             result.Attack = Probe.Roll(dice, attacker.AttackValue, plan.Net(attackDice));
@@ -222,23 +275,31 @@ namespace DAO.Rules
             attacker.PenaltyDice = 0;
             attacker.FreeDice = 0;
             var hit = result.Attack.Passed;
-            attacker.Initiative += hit
+            attacker.Initiative += (hit
                 ? CombatRules.ReducedDelay(plan.BaseDelay, attackDice.Yellow)
-                : plan.BaseDelay;
+                : plan.BaseDelay) + plan.FollowUpDelay;
+            if (plan.IsRanged)
+            {
+                attacker.Loaded = false;
+                attacker.Aimed = false;
+            }
+            var verb = !plan.IsRanged ? "attackiert"
+                : attacker.Weapon.Kind == RangedKind.Wurf ? "wirft auf" : "schießt auf";
             var rolls = Hidden(attacker) ? "" : $" {result.Attack}.";
-            Log.Add($"{attacker.Name} attackiert {defender.Name}.{rolls}");
+            Log.Add($"{attacker.Name} {verb} {defender.Name}.{rolls}");
 
             if (hit) attacker.FreeDice = attackDice.White;
             else attacker.PenaltyDice = attackDice.Total;
 
             if (reaction.Kind != ReactionKind.Nichts)
             {
+                defender.Aimed = false; // eine eigene Reaktion unterbricht das Zielen
                 var delay = reaction.Kind == ReactionKind.Ausweichen ? CombatRules.DodgeDelay : defender.Weapon.Delay;
                 var defended = false;
                 // Die Reaktion ist angesagt und kostet Zeit, gewürfelt wird nur bei einem Treffer.
                 if (hit)
                 {
-                    var probe = Probe.Roll(dice, DefenseTarget(defender, reaction.Kind), defenseNet - attackDice.Blue);
+                    var probe = Probe.Roll(dice, DefenseTarget(plan, reaction.Kind), defenseNet - attackDice.Blue);
                     result.Defense = probe;
                     defender.PenaltyDice = 0;
                     defender.FreeDice = 0;
@@ -281,6 +342,7 @@ namespace DAO.Rules
             result.Damage += result.BlackDamage + attacker.Weapon.DamageBonus;
             result.Wounds = CombatRules.WoundCount(result.Damage, defender.Protection, defender.BodyStrength);
             defender.Wounds.AddInjuries(Area.Koerper, result.Wounds);
+            if (result.Damage > defender.Protection) defender.Aimed = false;
 
             var black = attackDice.Black > 0 ? $" (davon {result.BlackDamage} durch schwarze Würfel)" : "";
             // Angreifer und Ziel stehen immer auf verschiedenen Seiten: Gegner zeigen nicht, was sie

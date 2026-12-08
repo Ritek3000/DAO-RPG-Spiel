@@ -108,7 +108,7 @@ namespace DAO.Game
             reachable = battle.Reachable(unit);
             waitingFor = unit;
             ShowChoices();
-            hud.ShowActions(() => chosen = () => Collect(unit));
+            hud.ShowActions(Options(unit));
             while (chosen == null) yield return null;
 
             waitingFor = null;
@@ -120,12 +120,73 @@ namespace DAO.Game
             yield return chosen();
         }
 
+        List<(string label, Action run)> Options(Combatant unit)
+        {
+            var options = new List<(string, Action)>();
+            void Offer(string label, Func<IEnumerator> act) => options.Add((label, () =>
+            {
+                sfx.Play(sfx.Click);
+                chosen = act;
+            }));
+            string Chance(int target) =>
+                $"{Mathf.RoundToInt((float)Probe.Chance(target, Battle.HandlingNet(unit)) * 100)} %";
+
+            // Freie Würfel aus Weiß verkürzen auch Laden, Zielen und Wechseln.
+            int Delay(int delay) => Battle.HandlingDelay(unit, delay);
+
+            if (battle.CanLoad(unit))
+                Offer($"{unit.Weapon.Name} laden · VZ {Delay(unit.Weapon.LoadDelay)} · {Chance(unit.HandlingValue)}",
+                    () => Load(unit));
+            if (battle.CanAim(unit))
+                Offer($"Zielen · VZ {Delay(CombatRules.AimDelay)} · {Chance(unit.AimValue)} für Vorteil 1", () => Aim(unit));
+            if (unit.Reserve != null)
+                foreach (var drop in new[] { false, true })
+                {
+                    var how = drop ? "fallen lassen" : "wegstecken";
+                    var dropped = drop;
+                    Offer($"{unit.Reserve.Name} ziehen, {unit.Weapon.Name} {how} · VZ {Delay(Battle.SwitchDelay(unit, drop))}" +
+                          $" · {Chance(unit.HandlingValue)}", () => Switch(unit, dropped));
+                }
+            Offer($"Sich sammeln · VZ {CombatRules.CollectDelay}", () => Collect(unit));
+            return options;
+        }
+
+        IEnumerator Load(Combatant unit)
+        {
+            var success = battle.Load(unit);
+            sfx.Play(sfx.Reload);
+            yield return Report(unit, unit.Side == Side.Gegner ? "lädt nach" : success ? "geladen" : "Laden misslungen",
+                success);
+        }
+
+        IEnumerator Aim(Combatant unit)
+        {
+            var success = battle.Aim(unit);
+            yield return Report(unit, success ? "zielt" : "Zielen misslungen", success);
+        }
+
+        IEnumerator Switch(Combatant unit, bool drop)
+        {
+            var success = battle.SwitchWeapon(unit, drop);
+            sfx.Play(sfx.Reload);
+            yield return Report(unit, success ? unit.Weapon.Name : "Ziehen misslungen", success);
+        }
+
+        IEnumerator Report(Combatant unit, string message, bool success)
+        {
+            views[unit].Popup(message, success ? Palette.Muted : Palette.Danger);
+            Refresh(unit);
+            yield return new WaitForSeconds(0.6f);
+        }
+
         IEnumerator EnemyTurn(Combatant unit)
         {
             yield return new WaitForSeconds(enemyPause);
             var choice = BattleAi.Choose(battle, unit);
             if (choice.Attack != null) yield return Attack(choice.Attack, choice.Dice);
             else if (choice.MoveTo.HasValue) yield return Move(unit, choice.MoveTo.Value);
+            else if (choice.Load) yield return Load(unit);
+            else if (choice.DropAndDraw) yield return Switch(unit, true);
             else yield return Collect(unit);
         }
 
@@ -149,6 +210,7 @@ namespace DAO.Game
         {
             var attacker = views[plan.Attacker];
             var defender = views[plan.Target];
+            board.Clear();
             if (plan.Path.Count > 1)
                 yield return attacker.MoveAlong(plan.Path.Select(board.Surface).ToList(), () => sfx.Play(sfx.Step));
             attacker.Face(defender.transform.position);
@@ -174,8 +236,19 @@ namespace DAO.Game
             }
 
             var result = battle.Resolve(plan, dice, reaction);
-            sfx.Play(sfx.Swing);
-            yield return attacker.Lunge(defender.transform.position);
+            if (plan.IsRanged)
+            {
+                var kind = plan.Attacker.Weapon.Kind;
+                sfx.Play(kind == RangedKind.Schuss ? sfx.Twang : sfx.Swing);
+                if (result.Defense.HasValue && result.Defense.Value.Passed)
+                    StartCoroutine(defender.Sidestep(attacker.transform.position));
+                yield return Fly(kind, attacker.transform.position, defender.transform.position, result.Hit);
+            }
+            else
+            {
+                sfx.Play(sfx.Swing);
+                yield return attacker.Lunge(defender.transform.position);
+            }
 
             if (result.Hit)
             {
@@ -208,6 +281,33 @@ namespace DAO.Game
             yield return new WaitForSeconds(0.5f);
         }
 
+        /// <summary>Pfeil, Stein oder Beil fliegt zum Ziel, bei einem Fehlschuss daran vorbei.</summary>
+        IEnumerator Fly(RangedKind kind, Vector3 from, Vector3 to, bool hit)
+        {
+            var start = from + Vector3.up * 1.05f;
+            var end = to + Vector3.up * 0.95f;
+            if (!hit) end += (end - start).normalized * 0.9f + Vector3.up * 0.45f;
+
+            var scale = kind == RangedKind.Wurf ? new Vector3(0.07f, 0.34f, 0.18f)
+                : kind == RangedKind.Schleuder ? Vector3.one * 0.14f : new Vector3(0.04f, 0.04f, 0.6f);
+            var shot = Palette.Shape(kind == RangedKind.Schleuder ? PrimitiveType.Sphere : PrimitiveType.Cube,
+                "Geschoss", world.transform, start, scale,
+                kind == RangedKind.Wurf ? Palette.Metal : Palette.Text).transform;
+            var arc = kind == RangedKind.Schuss ? 0.15f : 0.5f;
+            var speed = 14f / Mathf.Max(1.5f, Vector3.Distance(start, end));
+
+            var previous = start;
+            for (var t = 0f; t < 1; t += Time.deltaTime * speed)
+            {
+                var position = Vector3.Lerp(start, end, t) + Vector3.up * (Mathf.Sin(t * Mathf.PI) * arc);
+                if (kind == RangedKind.Wurf) shot.Rotate(900 * Time.deltaTime, 0, 0);
+                else if (position != previous) shot.rotation = Quaternion.LookRotation(position - previous);
+                shot.position = previous = position;
+                yield return null;
+            }
+            Destroy(shot.gameObject);
+        }
+
         void Refresh(Combatant active)
         {
             hud.ShowTimeline(battle, active);
@@ -230,7 +330,18 @@ namespace DAO.Game
             foreach (var pair in views)
                 if (pair.Key != waitingFor)
                     pair.Value.Highlight(battle.PlanAttack(waitingFor, pair.Key) != null ? Palette.Danger : (Color?)null);
-            hud.ShowHint("Blaues Feld: bewegen (VZ 6). Gegner mit rotem Ring: angreifen.");
+            var attack = !waitingFor.Weapon.IsRanged ? "Gegner mit rotem Ring: angreifen."
+                : !waitingFor.Ready ? "Erst laden, dann schießen."
+                : "Gegner mit rotem Ring: Fernkampf.";
+            hud.ShowHint($"Blaues Feld: bewegen (VZ 6). {attack}");
+        }
+
+        string Blocked(Combatant target)
+        {
+            if (!waitingFor.Weapon.IsRanged) return $"{target.Name} ist außer Reichweite oder hinter einer Mauer.";
+            return waitingFor.Ready
+                ? $"{target.Name} ist nicht zu sehen: Mauer oder Erhebung im Weg."
+                : "Erst laden, dann schießen.";
         }
 
         void Update()
@@ -289,12 +400,15 @@ namespace DAO.Game
             if (unit != null && unit.Side != waitingFor.Side)
             {
                 var plan = battle.PlanAttack(waitingFor, unit);
-                if (plan == null) hud.ShowHint($"{unit.Name} ist außer Reichweite oder hinter einer Mauer.");
+                if (plan == null) hud.ShowHint(Blocked(unit));
                 else
                 {
                     TintRoute(plan);
                     var chance = Probe.Chance(waitingFor.AttackValue, plan.Net(default));
-                    hud.ShowHint($"Klick: {unit.Name} angreifen ({Mathf.RoundToInt((float)chance * 100)} % ohne Kampfwürfel).");
+                    var what = !plan.IsRanged ? $"{unit.Name} angreifen"
+                        : waitingFor.Weapon.Kind == RangedKind.Wurf ? $"auf {unit.Name} werfen" : $"auf {unit.Name} schießen";
+                    var cover = plan.Cover > 0 ? ", Ziel in Deckung" : "";
+                    hud.ShowHint($"Klick: {what} ({Mathf.RoundToInt((float)chance * 100)} % ohne Kampfwürfel{cover}).");
                 }
             }
             else if (unit == null && cell.HasValue && !cell.Value.Equals(waitingFor.Position) &&
@@ -307,6 +421,7 @@ namespace DAO.Game
 
         void TintRoute(AttackPlan plan)
         {
+            if (plan.IsRanged) board.ShowSight(plan.From, plan.Target.Position, Palette.Accent);
             foreach (var step in plan.Path.Skip(1)) board.Tint(step, Palette.Route);
             if (plan.Path.Count > 1) board.Tint(plan.From, Palette.Accent);
         }
@@ -316,7 +431,7 @@ namespace DAO.Game
             var plan = battle.PlanAttack(waitingFor, target);
             if (plan == null)
             {
-                hud.ShowHint($"{target.Name} ist außer Reichweite oder hinter einer Mauer.");
+                hud.ShowHint(Blocked(target));
                 return;
             }
 
