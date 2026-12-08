@@ -20,7 +20,7 @@ namespace DAO.Rules.Tests
         static Combatant Archer(Cell at) => new Combatant
         {
             Name = "A", Side = Side.Helden, Weapon = Weapon.ShortBow(), Reserve = Weapon.ShortSword(),
-            Loaded = true, Position = at, RangedSkill = 6, WeaponSkill = 6
+            Loaded = true, Position = at, RangedSkill = 6, WeaponSkill = 6, SleightOfHand = 4
         };
 
         static Combatant Foe(Cell at, Weapon weapon = null) => new Combatant
@@ -266,15 +266,75 @@ namespace DAO.Rules.Tests
         }
 
         [Test]
-        public void FreeDiceFromWhiteSpeedUpLoading()
+        public void FreeDiceFromWhiteHurryWithoutMalus()
         {
             var archer = Archer(new Cell(0, 0));
             archer.Loaded = false;
             archer.FreeDice = 2;
-            var battle = Field(new FixedDice(), archer, Foe(new Cell(5, 0)));
-            battle.Load(archer);
+            // Zwei freie gelbe Würfel: nur der W20, kein Nachteil.
+            var battle = Field(new FixedDice(5), archer, Foe(new Cell(5, 0)));
+            battle.Load(archer, 2);
             Assert.AreEqual(10, archer.Initiative);
             Assert.AreEqual(0, archer.FreeDice);
+        }
+
+        // Zielwert beim Laden und Ziehen: Geschick 10 + Fingerfertigkeit 4 = 14.
+        [Test]
+        public void HurriedLoadingIsFasterWhenTheProbePasses()
+        {
+            var archer = Archer(new Cell(0, 0));
+            archer.Loaded = false;
+            var battle = Field(new FixedDice(2, 1, 1, 1), archer, Foe(new Cell(5, 0)));
+
+            Assert.IsTrue(battle.Load(archer, 3).Value.Passed);
+
+            Assert.IsTrue(archer.Loaded);
+            Assert.AreEqual(9, archer.Initiative);
+            Assert.AreEqual(0, archer.PenaltyDice);
+        }
+
+        [Test]
+        public void FailedHurryStillLoadsAtNormalSpeedAndCarriesTheDice()
+        {
+            var archer = Archer(new Cell(0, 0));
+            archer.Loaded = false;
+            archer.PenaltyDice = 1;
+            // Drei gelbe und ein alter Nachteil: vier Würfel, W20 15.
+            var battle = Field(new FixedDice(15, 1, 1, 1, 1), archer, Foe(new Cell(5, 0)));
+
+            Assert.IsFalse(battle.Load(archer, 3).Value.Passed);
+
+            Assert.IsTrue(archer.Loaded);
+            Assert.AreEqual(12, archer.Initiative);
+            Assert.AreEqual(3, archer.PenaltyDice, "Nur die neuen Würfel, der alte ist abgegolten.");
+        }
+
+        [Test]
+        public void SwitchingCanBeHurriedToo()
+        {
+            var archer = Archer(new Cell(0, 0));
+            var battle = Field(new FixedDice(2, 1, 1, 1, 1), archer, Foe(new Cell(5, 0)));
+
+            battle.SwitchWeapon(archer, false, 4);
+
+            Assert.AreEqual("Kurzschwert", archer.Weapon.Name);
+            Assert.AreEqual(20 - 4, archer.Initiative);
+        }
+
+        [Test]
+        public void HurriedAimingNeedsOneProbeForBoth()
+        {
+            var archer = Archer(new Cell(0, 0));
+            // Zielwert Wille 10 + Fernkampf 6 = 16.
+            var battle = Field(new FixedDice(3, 1, 1), archer, Foe(new Cell(5, 0)));
+            Assert.IsTrue(battle.Aim(archer, 2));
+            Assert.AreEqual(6, archer.Initiative);
+
+            archer.Aimed = false;
+            battle = Field(new FixedDice(18, 1, 1), archer, Foe(new Cell(5, 0)));
+            Assert.IsFalse(battle.Aim(archer, 2));
+            Assert.AreEqual(6 + 8, archer.Initiative);
+            Assert.AreEqual(2, archer.PenaltyDice);
         }
 
         [Test]

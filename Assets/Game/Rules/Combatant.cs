@@ -136,6 +136,7 @@ namespace DAO.Rules
         public int Intuition = 10, Will = 10;
         public int WeaponSkill;             // Fertigkeit für die Nahkampfwaffe
         public int RangedSkill;             // Fertigkeit für die Fernkampfwaffe
+        public int SleightOfHand;           // Fertigkeit Fingerfertigkeit
         public int Evasion;                 // Fertigkeit Gewandtheit
         public int InitiativeAdvantage;
         public int Protection;
@@ -171,6 +172,7 @@ namespace DAO.Rules
         public int DodgeValue => FixedDodge ?? Agility + Evasion;
         /// <summary>Gegen Fernkampf zählt Intuition statt Beweglichkeit.</summary>
         public int RangedDodgeValue => FixedDodge ?? Intuition + Evasion;
+        public int HandlingValue => Dexterity + SleightOfHand;   // laden und ziehen
         public int AimValue => Will + RangedSkill;
     }
 }

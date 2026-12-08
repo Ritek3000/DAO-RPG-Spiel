@@ -187,8 +187,7 @@ namespace DAO.Game
                 var fromDice = dice.Disadvantage(attacker.FreeDice);
                 if (fromDice > 0) reasons.Add($"Kampfwürfel -{fromDice}");
 
-                var modifier = net == 0 ? "ohne Vor- oder Nachteil" : net < 0 ? $"Nachteil {-net}" : $"Vorteil {net}";
-                var text = $"Zielwert {attacker.AttackValue}, {modifier}";
+                var text = $"Zielwert {attacker.AttackValue}, {Modifier(net)}";
                 if (reasons.Count > 0) text += $"\n<color=#A89C88><size=85%>{string.Join(", ", reasons)}</size></color>";
                 text += $"\nTrefferchance <b>{Percent(Probe.Chance(attacker.AttackValue, net))}</b>";
                 text += $"\nVZ {CombatRules.ReducedDelay(plan.BaseDelay, dice.Yellow)}, fertig bei INI {plan.EndsAt(dice)}";
@@ -218,6 +217,48 @@ namespace DAO.Game
 
             summary = Label(dialog, "", 19, Palette.Text);
             MakeButton(dialog, !plan.IsRanged ? "Attacke!" : thrown ? "Werfen!" : "Schuss!", () => confirm(dice), 54, 25);
+            MakeButton(dialog, "Abbrechen (Esc)", () => cancel(), 40, 18);
+            Refresh();
+        }
+
+        /// <summary>
+        /// Laden, Zielen und Waffe wechseln mit gelben Würfeln. Beim Zielen wird immer gewürfelt,
+        /// sonst dient die Probe allein dem Tempo.
+        /// </summary>
+        public void ShowHandling(Combatant unit, string heading, string verb, int target, int delay, bool aiming,
+            Action<int> confirm, Action cancel)
+        {
+            OpenDialog(heading);
+            var yellow = 0;
+            TextMeshProUGUI summary = null;
+
+            string Time(int vz) => $"VZ {vz}, fertig bei INI {unit.Initiative + vz}";
+
+            void Refresh()
+            {
+                if (!aiming && yellow == 0)
+                {
+                    summary.text = $"Keine Probe nötig\n{Time(delay)}";
+                    return;
+                }
+                var net = Battle.HandlingNet(unit, yellow);
+                var fast = CombatRules.ReducedDelay(delay, yellow);
+                var text = $"Zielwert {target}, {Modifier(net)}\nChance <b>{Percent(Probe.Chance(target, net))}</b>";
+                text += $"\nGelingt: {(aiming ? "Vorteil 1, " : "")}{Time(fast)}";
+                text += $"\nMisslingt: {(aiming ? "kein Vorteil, " : "")}{Time(delay)}";
+                if (yellow > 0)
+                    text += $"\n<color=#A89C88><size=85%>Dann zählen {yellow} Würfel als Nachteil auf die nächste Handlung.</size></color>";
+                summary.text = text;
+            }
+
+            Note(aiming
+                ? "Gelingt die Probe, gibt es Vorteil 1 auf den nächsten Schuss."
+                : "Das gelingt immer. Würfeln muss nur, wer schneller sein will.");
+            if (unit.FreeDice > 0) Note($"Freie Kampfwürfel: {unit.FreeDice}");
+            DiceRow(YellowDie, "Gelb: VZ -1", () => yellow, v => yellow = v,
+                delay - CombatRules.ReducedDelay(delay, 99), Refresh);
+            summary = Label(dialog, "", 19, Palette.Text);
+            MakeButton(dialog, verb, () => confirm(yellow), 54, 25);
             MakeButton(dialog, "Abbrechen (Esc)", () => cancel(), 40, 18);
             Refresh();
         }
@@ -319,6 +360,9 @@ namespace DAO.Game
         }
 
         static string Percent(double chance) => $"{Mathf.RoundToInt((float)chance * 100)} %";
+
+        static string Modifier(int net) =>
+            net == 0 ? "ohne Vor- oder Nachteil" : net < 0 ? $"Nachteil {-net}" : $"Vorteil {net}";
 
         static void Empty(Transform parent)
         {

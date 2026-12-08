@@ -34,7 +34,7 @@ namespace DAO.Game
         Combatant waitingFor;              // gesetzt, solange auf eine Wahl gewartet wird
         Func<IEnumerator> chosen;          // die gewählte Handlung
         Dictionary<Cell, PathNode> reachable;
-        AttackPlan preview;
+        bool dialogOpen;
         object hovered;
 
         void Start()
@@ -55,7 +55,7 @@ namespace DAO.Game
             views.Clear();
             waitingFor = null;
             chosen = null;
-            preview = null;
+            dialogOpen = false;
             hovered = null;
 
             world = new GameObject("Welt");
@@ -103,7 +103,7 @@ namespace DAO.Game
         IEnumerator PlayerTurn(Combatant unit)
         {
             chosen = null;
-            preview = null;
+            dialogOpen = false;
             hovered = null;
             reachable = battle.Reachable(unit);
             waitingFor = unit;
@@ -112,7 +112,7 @@ namespace DAO.Game
             while (chosen == null) yield return null;
 
             waitingFor = null;
-            preview = null;
+            dialogOpen = false;
             hud.HideActions();
             hud.CloseDialog();
             board.Clear();
@@ -123,51 +123,68 @@ namespace DAO.Game
         List<(string label, Action run)> Options(Combatant unit)
         {
             var options = new List<(string, Action)>();
-            void Offer(string label, Func<IEnumerator> act) => options.Add((label, () =>
+            void Offer(string label, Action run) => options.Add((label, () =>
             {
                 sfx.Play(sfx.Click);
-                chosen = act;
+                run();
             }));
-            // Freie Würfel aus Weiß verkürzen auch Laden, Zielen und Wechseln.
-            int Delay(int delay) => Battle.HandlingDelay(unit, delay);
 
             if (battle.CanLoad(unit))
-                Offer($"{unit.Weapon.Name} laden · VZ {Delay(unit.Weapon.LoadDelay)}", () => Load(unit));
+                Offer($"{unit.Weapon.Name} laden · VZ {unit.Weapon.LoadDelay}", () => OpenHandling(unit,
+                    $"{unit.Name} lädt: {unit.Weapon.Name}", "Laden!", unit.HandlingValue, unit.Weapon.LoadDelay,
+                    false, yellow => Load(unit, yellow)));
             if (battle.CanAim(unit))
             {
-                var chance = Mathf.RoundToInt((float)Probe.Chance(unit.AimValue, Battle.AimNet(unit)) * 100);
-                Offer($"Zielen · VZ {Delay(CombatRules.AimDelay)} · {chance} % für Vorteil 1", () => Aim(unit));
+                var chance = Mathf.RoundToInt((float)Probe.Chance(unit.AimValue, Battle.HandlingNet(unit, 0)) * 100);
+                Offer($"Zielen · VZ {CombatRules.AimDelay} · {chance} % für Vorteil 1", () => OpenHandling(unit,
+                    $"{unit.Name} zielt", "Zielen!", unit.AimValue, CombatRules.AimDelay,
+                    true, yellow => Aim(unit, yellow)));
             }
             if (unit.Reserve != null)
                 foreach (var drop in new[] { false, true })
                 {
                     var how = drop ? "fallen lassen" : "wegstecken";
                     var dropped = drop;
-                    Offer($"{unit.Reserve.Name} ziehen, {unit.Weapon.Name} {how} · VZ {Delay(Battle.SwitchDelay(unit, drop))}",
-                        () => Switch(unit, dropped));
+                    var delay = Battle.SwitchDelay(unit, drop);
+                    Offer($"{unit.Reserve.Name} ziehen, {unit.Weapon.Name} {how} · VZ {delay}", () => OpenHandling(unit,
+                        $"{unit.Name}: {unit.Reserve.Name} ziehen, {unit.Weapon.Name} {how}", "Ziehen!",
+                        unit.HandlingValue, delay, false, yellow => Switch(unit, dropped, yellow)));
                 }
-            Offer($"Sich sammeln · VZ {CombatRules.CollectDelay}", () => Collect(unit));
+            Offer($"Sich sammeln · VZ {CombatRules.CollectDelay}", () => chosen = () => Collect(unit));
             return options;
         }
 
-        IEnumerator Load(Combatant unit)
+        /// <summary>Laden, Zielen und Wechseln: erst die gelben Würfel wählen.</summary>
+        void OpenHandling(Combatant unit, string heading, string verb, int target, int delay, bool aiming,
+            Func<int, IEnumerator> act)
         {
-            battle.Load(unit);
-            sfx.Play(sfx.Reload);
-            yield return Report(unit, unit.Side == Side.Gegner ? "lädt nach" : "geladen", true);
+            dialogOpen = true;
+            board.Clear();
+            hud.ShowHandling(unit, heading, verb, target, delay, aiming,
+                yellow => chosen = () => act(yellow), CancelPreview);
         }
 
-        IEnumerator Aim(Combatant unit)
+        IEnumerator Load(Combatant unit, int yellow = 0)
         {
-            var success = battle.Aim(unit);
+            var haste = battle.Load(unit, yellow);
+            sfx.Play(sfx.Reload);
+            var slow = haste.HasValue && !haste.Value.Passed;
+            var message = unit.Side == Side.Gegner ? "lädt nach" : slow ? "geladen, nicht schneller" : "geladen";
+            yield return Report(unit, message, !slow);
+        }
+
+        IEnumerator Aim(Combatant unit, int yellow)
+        {
+            var success = battle.Aim(unit, yellow);
             yield return Report(unit, success ? "zielt" : "Zielen misslungen", success);
         }
 
-        IEnumerator Switch(Combatant unit, bool drop)
+        IEnumerator Switch(Combatant unit, bool drop, int yellow = 0)
         {
-            battle.SwitchWeapon(unit, drop);
+            var haste = battle.SwitchWeapon(unit, drop, yellow);
             sfx.Play(sfx.Reload);
-            yield return Report(unit, unit.Weapon.Name, true);
+            var slow = haste.HasValue && !haste.Value.Passed;
+            yield return Report(unit, slow ? $"{unit.Weapon.Name}, nicht schneller" : unit.Weapon.Name, !slow);
         }
 
         IEnumerator Report(Combatant unit, string message, bool success)
@@ -346,7 +363,7 @@ namespace DAO.Game
         {
             if (waitingFor == null) return;
             var keys = Keyboard.current;
-            if (preview != null && keys != null && keys.escapeKey.wasPressedThisFrame) CancelPreview();
+            if (dialogOpen && keys != null && keys.escapeKey.wasPressedThisFrame) CancelPreview();
 
             var mouse = Mouse.current;
             if (mouse == null || EventSystem.current.IsPointerOverGameObject()) return;
@@ -379,7 +396,7 @@ namespace DAO.Game
 
             if (!clicked) return;
             if (unit != null && unit.Side != waitingFor.Side) OpenAttack(unit);
-            else if (preview != null) CancelPreview();
+            else if (dialogOpen) CancelPreview();
             else if (unit == null && cell.HasValue && reachable.ContainsKey(cell.Value))
             {
                 var mover = waitingFor;
@@ -392,7 +409,7 @@ namespace DAO.Game
         void Hover(Combatant unit, Cell? cell)
         {
             hud.ShowCard(unit ?? waitingFor);
-            if (preview != null) return;
+            if (dialogOpen) return;
 
             ShowChoices();
             if (unit != null && unit.Side != waitingFor.Side)
@@ -433,7 +450,7 @@ namespace DAO.Game
                 return;
             }
 
-            preview = plan;
+            dialogOpen = true;
             sfx.Play(sfx.Click);
             board.Clear();
             TintRoute(plan);
@@ -442,7 +459,7 @@ namespace DAO.Game
 
         void CancelPreview()
         {
-            preview = null;
+            dialogOpen = false;
             hovered = null;
             hud.CloseDialog();
             ShowChoices();

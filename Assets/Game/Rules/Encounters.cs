@@ -29,7 +29,7 @@ namespace DAO.Rules
             {
                 Name = "Jarl", Side = Side.Helden, Weapon = Weapon.Sword(), Reserve = Weapon.ThrowingAxe(),
                 Agility = 9, Dexterity = 10, Strength = 15, Constitution = 13, Perception = 11,
-                Intuition = 10, Will = 12, RangedSkill = 4,
+                Intuition = 10, Will = 12, RangedSkill = 4, SleightOfHand = 4,
                 WeaponSkill = 6, Evasion = 3, InitiativeAdvantage = 2, Protection = 3,
                 Position = new Cell(2, 2)
             });
@@ -38,7 +38,7 @@ namespace DAO.Rules
                 Name = "Silja", Side = Side.Helden, Weapon = Weapon.ShortBow(), Reserve = Weapon.ShortSword(),
                 Loaded = true,
                 Agility = 14, Dexterity = 12, Strength = 10, Constitution = 12, Perception = 12,
-                Intuition = 12, Will = 11, RangedSkill = 6,
+                Intuition = 12, Will = 11, RangedSkill = 6, SleightOfHand = 6,
                 WeaponSkill = 6, Evasion = 6, InitiativeAdvantage = 1, Protection = 2,
                 Position = new Cell(2, 4)
             });
