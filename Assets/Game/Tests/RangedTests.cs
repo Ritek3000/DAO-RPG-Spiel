@@ -67,6 +67,62 @@ namespace DAO.Rules.Tests
         }
 
         [Test]
+        public void ShootingAfterRunningCostsOnePerMeterAfterTheFirst()
+        {
+            var archer = Archer(new Cell(0, 0));
+            var target = Foe(new Cell(8, 0));
+            // W20 2, zwei Nachteilswürfel, Waffenwürfel 7.
+            var battle = Field(new FixedDice(2, 1, 1, 7), archer, target);
+            Assert.AreEqual(0, battle.PlanAttack(archer, target, new Cell(1, 0)).Net(default), "Der erste Meter ist frei.");
+            Assert.IsNull(battle.PlanAttack(archer, target, new Cell(5, 0)), "Weiter als die Geschwindigkeit.");
+
+            var plan = battle.PlanAttack(archer, target, new Cell(3, 0));
+            Assert.AreEqual(3, plan.Meters);
+            Assert.AreEqual(-2, plan.Net(default));
+            battle.Resolve(plan, default, Reaction.None);
+
+            Assert.AreEqual(new Cell(3, 0), archer.Position);
+            Assert.AreEqual(8, archer.Initiative, "Der höhere Wert: Schuss 8 oder Bewegung 6.");
+        }
+
+        [Test]
+        public void ShooterStaysIfPossibleAndOtherwiseRunsForASightLine()
+        {
+            var archer = Archer(new Cell(0, 0));
+            var target = Foe(new Cell(4, 0));
+            var battle = Field(new FixedDice(), archer, target, ".....", "...o.");
+            Assert.AreEqual(0, battle.PlanAttack(archer, target).Meters, "Trotz Deckung bleibt er stehen.");
+
+            archer = Archer(new Cell(0, 1));
+            target = Foe(new Cell(4, 1));
+            battle = Field(new FixedDice(), archer, target, "......", "..#...", "......");
+            Assert.IsNull(battle.PlanAttack(archer, target, archer.Position), "Von hier steht die Mauer im Weg.");
+
+            var plan = battle.PlanAttack(archer, target);
+            Assert.Greater(plan.Meters, 0);
+            Assert.IsTrue(battle.Grid.Cover(plan.From, target.Position).HasValue);
+            Assert.IsNotNull(BattleAi.Choose(battle, archer).Attack, "Die KI läuft und schießt in einem Zug.");
+        }
+
+        [Test]
+        public void MeleeCanBeAimedFromAChosenCell()
+        {
+            var swordsman = Foe(new Cell(0, 0));
+            var target = Archer(new Cell(5, 0));
+            var battle = Field(new FixedDice(), swordsman, target);
+
+            // Wiki: drei Meter laufen und zuschlagen gibt Nachteil II.
+            var best = battle.PlanAttack(swordsman, target);
+            Assert.AreEqual(3, best.Meters);
+            Assert.AreEqual(-2, best.Net(default));
+
+            var close = battle.PlanAttack(swordsman, target, new Cell(4, 0));
+            Assert.AreEqual(new Cell(4, 0), close.From);
+            Assert.AreEqual(-4, close.Net(default), "Vier Meter, dazu zu nah für das Schwert.");
+            Assert.IsNull(battle.PlanAttack(swordsman, target, new Cell(2, 0)), "Von dort zu weit weg.");
+        }
+
+        [Test]
         public void CoverLowersTheShot()
         {
             var archer = Archer(new Cell(0, 0));

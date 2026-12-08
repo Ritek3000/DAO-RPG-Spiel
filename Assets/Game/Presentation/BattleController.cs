@@ -35,6 +35,7 @@ namespace DAO.Game
         Func<IEnumerator> chosen;          // die gewählte Handlung
         Dictionary<Cell, PathNode> reachable;
         bool dialogOpen;
+        Cell? planned;                 // gewähltes Zielfeld vor Angriff oder reinem Laufen
         object hovered;
 
         void Start()
@@ -104,6 +105,7 @@ namespace DAO.Game
         {
             chosen = null;
             dialogOpen = false;
+            planned = null;
             hovered = null;
             reachable = battle.Reachable(unit);
             waitingFor = unit;
@@ -113,6 +115,7 @@ namespace DAO.Game
 
             waitingFor = null;
             dialogOpen = false;
+            planned = null;
             hud.HideActions();
             hud.CloseDialog();
             board.Clear();
@@ -152,6 +155,30 @@ namespace DAO.Game
                 }
             Offer($"Sich sammeln · VZ {CombatRules.CollectDelay}", () => chosen = () => Collect(unit));
             return options;
+        }
+
+        /// <summary>Zielfeld merken (oder verwerfen) und zeigen, was von dort aus geht.</summary>
+        void Plan(Cell? cell)
+        {
+            planned = cell;
+            dialogOpen = false;
+            hovered = null;
+            hud.CloseDialog();
+            ShowChoices();
+            hud.ShowActions(cell.HasValue ? PlannedOptions(cell.Value) : Options(waitingFor));
+        }
+
+        List<(string label, Action run)> PlannedOptions(Cell cell) => new List<(string label, Action run)>
+        {
+            ($"Nur dorthin laufen · {reachable[cell].Cost} m, VZ {CombatRules.MoveDelay}", () => Walk(cell)),
+            ("Anderes Feld (Esc)", () => Plan(null))
+        };
+
+        void Walk(Cell cell)
+        {
+            var mover = waitingFor;
+            sfx.Play(sfx.Click);
+            chosen = () => Move(mover, cell);
         }
 
         /// <summary>Laden, Zielen und Wechseln: erst die gelben Würfel wählen.</summary>
@@ -341,29 +368,58 @@ namespace DAO.Game
             board.Clear();
             foreach (var cell in reachable.Keys)
                 if (!cell.Equals(waitingFor.Position)) board.Tint(cell, Palette.Reachable);
+            if (planned.HasValue)
+            {
+                foreach (var step in battle.Route(waitingFor, planned.Value).Skip(1)) board.Tint(step, Palette.Route);
+                board.Tint(planned.Value, Palette.Accent);
+            }
 
+            var targets = 0;
             foreach (var pair in views)
-                if (pair.Key != waitingFor)
-                    pair.Value.Highlight(battle.PlanAttack(waitingFor, pair.Key) != null ? Palette.Danger : (Color?)null);
-            var attack = !waitingFor.Weapon.IsRanged ? "Gegner mit rotem Ring: angreifen."
-                : !waitingFor.Ready ? "Erst laden, dann schießen."
-                : "Gegner mit rotem Ring: Fernkampf.";
-            hud.ShowHint($"Blaues Feld: bewegen (VZ 6). {attack}");
+            {
+                if (pair.Key == waitingFor) continue;
+                var possible = battle.PlanAttack(waitingFor, pair.Key, planned) != null;
+                pair.Value.Highlight(possible ? Palette.Danger : (Color?)null);
+                if (possible) targets++;
+            }
+
+            if (planned.HasValue)
+            {
+                var meters = reachable[planned.Value].Cost;
+                var cost = meters > 1 ? $", Angriff mit Nachteil {meters - 1}" : "";
+                var attack = !waitingFor.Ready ? "Zum Schießen erst laden."
+                    : targets > 0 ? "Roter Ring: von dort angreifen."
+                    : "Von dort ist kein Angriff möglich.";
+                hud.ShowHint($"Feld gewählt: {meters} m{cost}. {attack} Nochmal klicken: nur laufen.");
+            }
+            else
+            {
+                var attack = !waitingFor.Ready ? "Erst laden, dann schießen." : "Roter Ring: angreifen.";
+                hud.ShowHint($"Blaues Feld: Laufziel wählen. {attack}");
+            }
         }
 
         string Blocked(Combatant target)
         {
-            if (!waitingFor.Weapon.IsRanged) return $"{target.Name} ist außer Reichweite oder hinter einer Mauer.";
-            return waitingFor.Ready
-                ? $"{target.Name} ist nicht zu sehen: Mauer oder Erhebung im Weg."
-                : "Erst laden, dann schießen.";
+            if (!waitingFor.Ready) return "Erst laden, dann schießen.";
+            if (waitingFor.Weapon.IsRanged)
+                return planned.HasValue
+                    ? $"{target.Name} ist von dort nicht zu sehen."
+                    : $"{target.Name} ist von keinem erreichbaren Feld aus zu sehen.";
+            return planned.HasValue
+                ? $"{target.Name} ist von dort nicht zu erreichen."
+                : $"{target.Name} ist außer Reichweite oder hinter einer Mauer.";
         }
 
         void Update()
         {
             if (waitingFor == null) return;
             var keys = Keyboard.current;
-            if (dialogOpen && keys != null && keys.escapeKey.wasPressedThisFrame) CancelPreview();
+            if (keys != null && keys.escapeKey.wasPressedThisFrame)
+            {
+                if (dialogOpen) CancelPreview();
+                else if (planned.HasValue) Plan(null);
+            }
 
             var mouse = Mouse.current;
             if (mouse == null || EventSystem.current.IsPointerOverGameObject()) return;
@@ -397,13 +453,18 @@ namespace DAO.Game
             if (!clicked) return;
             if (unit != null && unit.Side != waitingFor.Side) OpenAttack(unit);
             else if (dialogOpen) CancelPreview();
-            else if (unit == null && cell.HasValue && reachable.ContainsKey(cell.Value))
+            else if (unit == null && cell.HasValue && !cell.Value.Equals(waitingFor.Position) &&
+                     reachable.ContainsKey(cell.Value))
             {
-                var mover = waitingFor;
-                var target = cell.Value;
-                sfx.Play(sfx.Click);
-                chosen = () => Move(mover, target);
+                // Erster Klick wählt das Feld, der zweite auf dasselbe läuft nur dorthin.
+                if (planned.HasValue && planned.Value.Equals(cell.Value)) Walk(cell.Value);
+                else
+                {
+                    sfx.Play(sfx.Click);
+                    Plan(cell);
+                }
             }
+            else if (planned.HasValue) Plan(null);
         }
 
         void Hover(Combatant unit, Cell? cell)
@@ -414,7 +475,7 @@ namespace DAO.Game
             ShowChoices();
             if (unit != null && unit.Side != waitingFor.Side)
             {
-                var plan = battle.PlanAttack(waitingFor, unit);
+                var plan = battle.PlanAttack(waitingFor, unit, planned);
                 if (plan == null) hud.ShowHint(Blocked(unit));
                 else
                 {
@@ -422,15 +483,18 @@ namespace DAO.Game
                     var chance = Probe.Chance(waitingFor.AttackValue, plan.Net(default));
                     var what = !plan.IsRanged ? $"{unit.Name} angreifen"
                         : waitingFor.Weapon.Kind == RangedKind.Wurf ? $"auf {unit.Name} werfen" : $"auf {unit.Name} schießen";
+                    var run = plan.Meters > 0 ? $", {plan.Meters} m laufen" : "";
                     var cover = plan.Cover > 0 ? ", Ziel in Deckung" : "";
-                    hud.ShowHint($"Klick: {what} ({Mathf.RoundToInt((float)chance * 100)} % ohne Kampfwürfel{cover}).");
+                    hud.ShowHint($"Klick: {what} ({Mathf.RoundToInt((float)chance * 100)} % ohne Kampfwürfel{run}{cover}).");
                 }
             }
             else if (unit == null && cell.HasValue && !cell.Value.Equals(waitingFor.Position) &&
                      reachable.TryGetValue(cell.Value, out var node))
             {
                 foreach (var step in battle.Route(waitingFor, cell.Value).Skip(1)) board.Tint(step, Palette.Route);
-                hud.ShowHint($"Klick: {node.Cost} m bewegen (VZ {CombatRules.MoveDelay}).");
+                hud.ShowHint(planned.HasValue && planned.Value.Equals(cell.Value)
+                    ? $"Klick: nur dorthin laufen ({node.Cost} m, VZ {CombatRules.MoveDelay})."
+                    : $"Klick: Laufziel wählen ({node.Cost} m).");
             }
         }
 
@@ -443,7 +507,7 @@ namespace DAO.Game
 
         void OpenAttack(Combatant target)
         {
-            var plan = battle.PlanAttack(waitingFor, target);
+            var plan = battle.PlanAttack(waitingFor, target, planned);
             if (plan == null)
             {
                 hud.ShowHint(Blocked(target));

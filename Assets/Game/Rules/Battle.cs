@@ -32,6 +32,8 @@ namespace DAO.Rules
         public Cell From => Path[Path.Count - 1];
         /// <summary>Ab dem zweiten Meter ein Nachteil je Meter.</summary>
         public int RunPenalty => Math.Max(0, Meters - 1);
+        /// <summary>Alle Nachteile, die am Standort hängen.</summary>
+        public int PositionPenalty => ReachPenalty + RunPenalty + Cover + RangePenalty;
         public int BaseDelay => Meters > 1
             ? Math.Max(CombatRules.MoveDelay, Attacker.Weapon.Delay)
             : Attacker.Weapon.Delay;
@@ -167,50 +169,61 @@ namespace DAO.Rules
             Log.Add($"{unit.Name} sammelt sich: {(probe.Passed ? "gelungen" : "misslungen")}.");
         }
 
-        /// <summary>Bestes Feld für einen Angriff in diesem Zug, null wenn keines erreichbar ist.</summary>
-        public AttackPlan PlanAttack(Combatant attacker, Combatant target)
+        /// <summary>
+        /// Angriff in diesem Zug, auch mit Bewegung davor (kombinierte Bewegung). Mit Zielfeld wird
+        /// von dort angegriffen. Ohne sucht der Nahkampf das Feld mit den wenigsten Nachteilen, der
+        /// Fernkampf bleibt stehen und läuft nur, wenn es von hier nicht geht. Null, wenn keines geht.
+        /// </summary>
+        public AttackPlan PlanAttack(Combatant attacker, Combatant target, Cell? from = null)
         {
-            if (!target.Able || target.Side == attacker.Side) return null;
-            if (attacker.Weapon.IsRanged) return PlanShot(attacker, target);
+            if (!target.Able || target.Side == attacker.Side || !attacker.Ready) return null;
             // Alle Wege, weil ein Weg durch Verbündete hindurchführen darf.
             var paths = PathsFor(attacker, attacker.Speed);
+            if (!from.HasValue && attacker.Weapon.IsRanged)
+            {
+                var standing = PlanFrom(attacker, target, attacker.Position, paths);
+                if (standing != null) return standing;
+            }
+
             AttackPlan best = null;
             var bestScore = int.MaxValue;
             foreach (var pair in paths)
             {
+                if (from.HasValue && !pair.Key.Equals(from.Value)) continue;
                 var occupant = UnitAt(pair.Key);
                 if (occupant != null && occupant != attacker) continue;
 
-                var distance = pair.Key.DistanceTo(target.Position);
-                var penalty = CombatRules.ReachPenalty(attacker.SizeClass, attacker.Weapon.Reach, distance);
-                if (!penalty.HasValue) continue;
-                if (!Grid.CanStrike(pair.Key, target.Position)) continue;
-
-                var meters = pair.Value.Cost;
-                var run = Math.Max(0, meters - 1);
-                var score = (penalty.Value + run) * 10000 + meters * 100 + pair.Value.Diagonals;
+                var plan = PlanFrom(attacker, target, pair.Key, paths);
+                if (plan == null) continue;
+                var score = plan.PositionPenalty * 10000 + pair.Value.Cost * 100 + pair.Value.Diagonals;
                 if (score >= bestScore) continue;
                 bestScore = score;
-                best = new AttackPlan
-                {
-                    Attacker = attacker, Target = target, Meters = meters,
-                    ReachPenalty = penalty.Value, Path = Grid.Trace(paths, pair.Key)
-                };
+                best = plan;
             }
             return best;
         }
 
-        /// <summary>Geschossen und geworfen wird vom jetzigen Feld aus.</summary>
-        AttackPlan PlanShot(Combatant attacker, Combatant target)
+        AttackPlan PlanFrom(Combatant attacker, Combatant target, Cell cell, Dictionary<Cell, PathNode> paths)
         {
-            var cover = Grid.Cover(attacker.Position, target.Position);
-            if (!cover.HasValue || !attacker.Ready) return null;
-            return new AttackPlan
+            var distance = cell.DistanceTo(target.Position);
+            var plan = new AttackPlan { Attacker = attacker, Target = target, Meters = paths[cell].Cost };
+            if (attacker.Weapon.IsRanged)
             {
-                Attacker = attacker, Target = target, Path = new List<Cell> { attacker.Position },
-                Distance = attacker.Position.DistanceTo(target.Position), Cover = cover.Value,
-                SightPenalty = SightPenalty, AimBonus = attacker.Aimed ? 1 : 0
-            };
+                var cover = Grid.Cover(cell, target.Position);
+                if (!cover.HasValue) return null;
+                plan.Distance = distance;
+                plan.Cover = cover.Value;
+                plan.SightPenalty = SightPenalty;
+                plan.AimBonus = attacker.Aimed ? 1 : 0;
+            }
+            else
+            {
+                var penalty = CombatRules.ReachPenalty(attacker.SizeClass, attacker.Weapon.Reach, distance);
+                if (!penalty.HasValue || !Grid.CanStrike(cell, target.Position)) return null;
+                plan.ReachPenalty = penalty.Value;
+            }
+            plan.Path = Grid.Trace(paths, cell);
+            return plan;
         }
 
         public bool CanReact(AttackPlan plan, CombatDice attackDice) =>
