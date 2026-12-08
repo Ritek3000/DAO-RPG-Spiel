@@ -370,22 +370,22 @@ namespace DAO.Game
 
             if (battle.Winner != null) yield break;
             // Erst geht, wer abgewehrt hat, dann wer angegriffen hat.
-            yield return FreeStep(plan.Target, result.Defense.HasValue);
-            yield return FreeStep(plan.Attacker, true);
+            yield return FreeStep(plan.Target, plan.Attacker, result.Defense.HasValue);
+            yield return FreeStep(plan.Attacker, plan.Target, true);
         }
 
         /// <summary>
         /// Der freie Schritt von 1 m, falls erlaubt. Ohne sichtbare Abwehr bleibt ein Gegner stehen,
         /// sonst verriete der Schritt, dass er noch reagieren konnte.
         /// </summary>
-        IEnumerator FreeStep(Combatant unit, bool visible)
+        IEnumerator FreeStep(Combatant unit, Combatant opponent, bool visible)
         {
             if (!battle.CanStep(unit)) yield break;
 
             Cell? target = null;
             if (unit.Side == Side.Gegner)
             {
-                if (visible) target = BattleAi.ChooseStep(battle, unit);
+                if (visible) target = BattleAi.ChooseStep(battle, unit, opponent);
             }
             else
             {

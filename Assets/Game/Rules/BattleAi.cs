@@ -79,11 +79,46 @@ namespace DAO.Rules
             return new AiChoice { MoveTo = spot };
         }
 
-        /// <summary>Den freien Schritt nutzen bisher nur Fernkämpfer, um aus der Schlagweite zu kommen.</summary>
-        public static Cell? ChooseStep(Battle battle, Combatant unit)
+        /// <summary>
+        /// Der freie Schritt: Nahkämpfer suchen gegen den, mit dem sie gerade gekämpft haben, den
+        /// Abstand mit dem günstigsten Kampfbereich, Fernkämpfer gehen aus der Schlagweite.
+        /// Null: stehen bleiben.
+        /// </summary>
+        public static Cell? ChooseStep(Battle battle, Combatant unit, Combatant opponent)
         {
-            if (!unit.Weapon.IsRanged || !battle.CanStep(unit)) return null;
+            if (!battle.CanStep(unit)) return null;
             var enemies = battle.Units.Where(u => u.Able && u.Side != unit.Side).ToList();
+            if (unit.Weapon.IsRanged) return Retreat(battle, unit, enemies);
+            if (!opponent.Able) return null;
+
+            var here = ZoneAdvantage(battle, unit, opponent, unit.Position);
+            return battle.StepCells(unit)
+                .Select(c => (cell: c, value: ZoneAdvantage(battle, unit, opponent, c)))
+                .Where(x => x.value > here)
+                .OrderByDescending(x => x.value)
+                .ThenBy(x => enemies.Count(e => e != opponent && e.Position.DistanceTo(x.cell) <= 1))
+                .Select(x => (Cell?)x.cell)
+                .FirstOrDefault();
+        }
+
+        /// <summary>
+        /// Wie gut ein Feld nach den Kampfbereichen ist: Nachteile des Gegenübers (Attacke und
+        /// Bedrängnis) abzüglich der eigenen. Wo man selbst nicht hinreicht, lohnt nie.
+        /// </summary>
+        static int ZoneAdvantage(Battle battle, Combatant unit, Combatant opponent, Cell cell)
+        {
+            var distance = cell.DistanceTo(opponent.Position);
+            var reach = CombatRules.ReachPenalty(unit.SizeClass, unit.Weapon.Reach, distance);
+            if (!reach.HasValue || !battle.Grid.CanStrike(cell, opponent.Position)) return int.MinValue;
+            var own = reach.Value + CombatRules.Crowding(unit.SizeClass, unit.Weapon.Reach, distance);
+            var theirs =
+                (CombatRules.ReachPenalty(opponent.SizeClass, opponent.Weapon.Reach, distance) ?? 0) +
+                CombatRules.Crowding(opponent.SizeClass, opponent.Weapon.Reach, distance);
+            return theirs - own;
+        }
+
+        static Cell? Retreat(Battle battle, Combatant unit, List<Combatant> enemies)
+        {
             bool InReach(Cell cell) => enemies.Any(e =>
                 CombatRules.ReachPenalty(e.SizeClass, e.Weapon.Reach, cell.DistanceTo(e.Position)).HasValue &&
                 battle.Grid.CanStrike(e.Position, cell));

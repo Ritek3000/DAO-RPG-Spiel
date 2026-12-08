@@ -174,15 +174,50 @@ namespace DAO.Rules.Tests
             var slinger = Fighter(new Cell(3, 1));
             slinger.Weapon = Weapon.Sling();
             var battle = Field(new FixedDice(), hero, slinger);
-            Assert.IsNull(BattleAi.ChooseStep(battle, slinger), "Ohne Anlass kein Schritt.");
+            Assert.IsNull(BattleAi.ChooseStep(battle, slinger, hero), "Ohne Anlass kein Schritt.");
             slinger.MayStep = true;
 
-            var cell = BattleAi.ChooseStep(battle, slinger);
+            var cell = BattleAi.ChooseStep(battle, slinger, hero);
 
             Assert.IsTrue(cell.HasValue);
             Assert.Greater(cell.Value.DistanceTo(hero.Position), 2, "Das Schwert reicht zwei Meter weit.");
-            hero.MayStep = true;
-            Assert.IsNull(BattleAi.ChooseStep(battle, hero), "Nahkämpfer bleiben stehen.");
+        }
+
+        /// <summary>Der Schritt eines Kämpfers bei x = 5, sein Gegenüber steht so viele Meter links davon.</summary>
+        static int? DistanceAfterStep(Weapon own, Weapon theirs, int distance)
+        {
+            var unit = Fighter(new Cell(5, 1));
+            unit.Weapon = own;
+            var opponent = Fighter(new Cell(5 - distance, 1), Side.Helden);
+            opponent.Weapon = theirs;
+            var battle = Field(new FixedDice(), unit, opponent);
+            unit.MayStep = true;
+            var cell = BattleAi.ChooseStep(battle, unit, opponent);
+            return cell?.DistanceTo(opponent.Position);
+        }
+
+        static Weapon Lance() => new Weapon { Name = "Lanze", Delay = 10, DiceSides = 10, Reach = Reach.Hoch };
+
+        [Test]
+        public void MeleeFightersStepIntoTheBetterCombatZone()
+        {
+            Assert.AreEqual(2, DistanceAfterStep(Weapon.BanditClub(), Weapon.ShortSword(), 1),
+                "Zurück: Die Keule braucht Abstand, das Kurzschwert mag ihn nicht.");
+            Assert.AreEqual(1, DistanceAfterStep(Weapon.ShortSword(), Weapon.Sword(), 2),
+                "Heran: Das Kurzschwert trifft besser, das Schwert ist in Bedrängnis.");
+            Assert.AreEqual(1, DistanceAfterStep(Weapon.Sword(), Lance(), 2), "Unter der Lanze hindurch.");
+            Assert.AreEqual(2, DistanceAfterStep(Weapon.BanditClub(), Weapon.ShortBow(), 1),
+                "Gegen den Bogen zählt nur der eigene Bereich.");
+            Assert.AreEqual(2, DistanceAfterStep(Weapon.Sword(), Weapon.ShortSword(), 3),
+                "Außer Reichweite: näher heran.");
+        }
+
+        [Test]
+        public void MeleeFightersStayWithoutAnythingToGain()
+        {
+            Assert.IsNull(DistanceAfterStep(Weapon.BanditClub(), Weapon.ShortSword(), 2), "Schon am besten Platz.");
+            Assert.IsNull(DistanceAfterStep(Weapon.BanditClub(), Weapon.Sword(), 1), "Gleiche Bereiche.");
+            Assert.IsNull(DistanceAfterStep(Weapon.BanditClub(), Weapon.Sword(), 2), "Gleiche Bereiche.");
         }
     }
 }
