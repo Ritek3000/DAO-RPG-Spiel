@@ -1,0 +1,11 @@
+{
+    "name": "DAO.Game",
+    "rootNamespace": "DAO.Game",
+    "references": [
+        "DAO.Rules",
+        "UnityEngine.UI",
+        "Unity.TextMeshPro",
+        "Unity.InputSystem"
+    ],
+    "autoReferenced": true
+}

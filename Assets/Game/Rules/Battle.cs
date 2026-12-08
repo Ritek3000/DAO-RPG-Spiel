@@ -1,0 +1,296 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+
+namespace DAO.Rules
+{
+    public enum ReactionKind { Nichts, Parade, Ausweichen }
+
+    public struct Reaction
+    {
+        public ReactionKind Kind;
+        public CombatDice Dice;
+        public static Reaction None => new Reaction { Kind = ReactionKind.Nichts };
+    }
+
+    public sealed class AttackPlan
+    {
+        public Combatant Attacker;
+        public Combatant Target;
+        public List<Cell> Path;        // erstes Element = jetziges Feld
+        public int Meters;
+        public int ReachPenalty;
+
+        public Cell From => Path[Path.Count - 1];
+        /// <summary>Ab dem zweiten Meter ein Nachteil je Meter.</summary>
+        public int RunPenalty => Math.Max(0, Meters - 1);
+        public int BaseDelay => Meters > 1
+            ? Math.Max(CombatRules.MoveDelay, Attacker.Weapon.Delay)
+            : Attacker.Weapon.Delay;
+        public int SizeModifier => Target.SizeClass - Attacker.SizeClass;
+
+        public int Net(CombatDice dice) =>
+            SizeModifier
+            - Attacker.Wounds.Total
+            - Attacker.PenaltyDice
+            - ReachPenalty
+            - RunPenalty
+            - dice.Disadvantage(Attacker.FreeDice);
+
+        public int EndsAt(CombatDice dice) =>
+            Attacker.Initiative + CombatRules.ReducedDelay(BaseDelay, dice.Yellow);
+
+        /// <summary>
+        /// So viele schwarze Würfel liegen in der Attacke-Probe, ihr Ergebnis zählt als Schaden.
+        /// Freie (aus Weiß) oder durch Vorteile aufgehobene schwarze Würfel werden dort nicht
+        /// gewürfelt, sie fallen erst beim Schaden.
+        /// </summary>
+        public int BlackInProbe(CombatDice dice)
+        {
+            var free = Math.Min(dice.FreeUsed(Attacker.FreeDice), dice.Black);
+            return Math.Min(dice.Black - free, Math.Max(0, -Net(dice)));
+        }
+    }
+
+    public sealed class AttackResult
+    {
+        public ProbeResult Attack;
+        public ProbeResult? Defense;
+        public ReactionKind Reaction;
+        public int Damage;
+        public int BlackDamage;        // Anteil der schwarzen Würfel am Schaden
+        public int Wounds;
+        public bool Hit;               // getroffen und nicht abgewehrt
+    }
+
+    public sealed class Battle
+    {
+        public readonly Grid Grid;
+        public readonly List<Combatant> Units = new List<Combatant>();
+        public readonly List<string> Log = new List<string>();
+        readonly IDice dice;
+
+        public Battle(Grid grid, IDice dice)
+        {
+            Grid = grid;
+            this.dice = dice;
+        }
+
+        public void Start()
+        {
+            foreach (var unit in Units)
+            {
+                unit.Initiative = unit.FixedInitiativeTarget.HasValue
+                    ? CombatRules.CreatureInitiative(unit.FixedInitiativeTarget.Value)
+                    : CombatRules.RollInitiative(dice, unit.Perception, unit.InitiativeAdvantage);
+                // Die INI der Gegner bleibt für den Spieler verdeckt.
+                Log.Add(unit.Side == Side.Helden
+                    ? $"{unit.Name} startet bei INI {unit.Initiative}."
+                    : $"{unit.Name} macht sich kampfbereit.");
+            }
+        }
+
+        /// <summary>Wer den niedrigsten INI hat, ist dran, bei Gleichstand der größere Vorteil.</summary>
+        public IEnumerable<Combatant> Timeline() =>
+            Units.Where(u => u.Able).OrderBy(u => u.Initiative).ThenByDescending(u => u.InitiativeAdvantage);
+
+        public Combatant Active => Timeline().FirstOrDefault();
+
+        public Side? Winner
+        {
+            get
+            {
+                if (!Units.Any(u => u.Side == Side.Gegner && u.Able)) return Side.Helden;
+                if (!Units.Any(u => u.Side == Side.Helden && u.Able)) return Side.Gegner;
+                return null;
+            }
+        }
+
+        public Combatant UnitAt(Cell cell) => Units.FirstOrDefault(u => u.Able && u.Position.Equals(cell));
+
+        /// <summary>Alle Wege eines Kämpfers. Durch Verbündete darf man hindurch, durch Gegner nicht.</summary>
+        public Dictionary<Cell, PathNode> PathsFor(Combatant unit, int maxCost) =>
+            Grid.Paths(unit.Position, maxCost, c =>
+            {
+                var other = UnitAt(c);
+                return other != null && other.Side != unit.Side;
+            });
+
+        /// <summary>Felder, auf denen eine Bewegung enden darf.</summary>
+        public Dictionary<Cell, PathNode> Reachable(Combatant unit)
+        {
+            var paths = PathsFor(unit, unit.Speed);
+            return paths
+                .Where(p => UnitAt(p.Key) == null || UnitAt(p.Key) == unit)
+                .ToDictionary(p => p.Key, p => p.Value);
+        }
+
+        /// <summary>Der Weg zu einem erreichbaren Feld, erstes Element ist das jetzige.</summary>
+        public List<Cell> Route(Combatant unit, Cell target) =>
+            Grid.Trace(PathsFor(unit, unit.Speed), target);
+
+        public void Move(Combatant unit, Cell target)
+        {
+            if (target.Equals(unit.Position) || !Reachable(unit).ContainsKey(target))
+                throw new InvalidOperationException($"{unit.Name} kann {target} nicht erreichen.");
+            unit.Position = target;
+            unit.Initiative += CombatRules.MoveDelay;
+            unit.FreeDice = 0; // gilt nur für die direkt folgende Aktion
+            Log.Add($"{unit.Name} bewegt sich (VZ {CombatRules.MoveDelay}).");
+        }
+
+        /// <summary>Sich sammeln: Nachteile aus misslungenen Aktionen abschütteln.</summary>
+        public void Collect(Combatant unit)
+        {
+            var probe = Probe.Roll(dice, unit.Perception, unit.InitiativeAdvantage - unit.Wounds.Total);
+            if (probe.Passed) unit.PenaltyDice = 0;
+            unit.FreeDice = 0;
+            unit.Initiative += CombatRules.CollectDelay;
+            Log.Add($"{unit.Name} sammelt sich: {(probe.Passed ? "gelungen" : "misslungen")}.");
+        }
+
+        /// <summary>Bestes Feld für einen Angriff in diesem Zug, null wenn keines erreichbar ist.</summary>
+        public AttackPlan PlanAttack(Combatant attacker, Combatant target)
+        {
+            if (!target.Able || target.Side == attacker.Side) return null;
+            // Alle Wege, weil ein Weg durch Verbündete hindurchführen darf.
+            var paths = PathsFor(attacker, attacker.Speed);
+            AttackPlan best = null;
+            var bestScore = int.MaxValue;
+            foreach (var pair in paths)
+            {
+                var occupant = UnitAt(pair.Key);
+                if (occupant != null && occupant != attacker) continue;
+
+                var distance = pair.Key.DistanceTo(target.Position);
+                var penalty = CombatRules.ReachPenalty(attacker.SizeClass, attacker.Weapon.Reach, distance);
+                if (!penalty.HasValue) continue;
+                if (!Grid.CanStrike(pair.Key, target.Position)) continue;
+
+                var meters = pair.Value.Cost;
+                var run = Math.Max(0, meters - 1);
+                var score = (penalty.Value + run) * 10000 + meters * 100 + pair.Value.Diagonals;
+                if (score >= bestScore) continue;
+                bestScore = score;
+                best = new AttackPlan
+                {
+                    Attacker = attacker, Target = target, Meters = meters,
+                    ReachPenalty = penalty.Value, Path = Grid.Trace(paths, pair.Key)
+                };
+            }
+            return best;
+        }
+
+        public bool CanReact(AttackPlan plan, CombatDice attackDice) =>
+            plan.Target.Able && CombatRules.ReactsInTime(plan.Target.Initiative, plan.EndsAt(attackDice));
+
+        public int DefenseTarget(Combatant defender, ReactionKind kind) =>
+            kind == ReactionKind.Ausweichen ? defender.DodgeValue : defender.ParryValue;
+
+        /// <summary>Nachteile der Verteidigung ohne die blauen Würfel des Angreifers (die sind verdeckt).</summary>
+        public int DefenseNet(AttackPlan plan, Reaction reaction)
+        {
+            var defender = plan.Target;
+            var net = -defender.Wounds.Total - defender.PenaltyDice - reaction.Dice.Disadvantage(defender.FreeDice);
+            if (reaction.Kind == ReactionKind.Parade)
+                net -= CombatRules.Crowding(defender.SizeClass, defender.Weapon.Reach,
+                    plan.From.DistanceTo(defender.Position));
+            // Kein Platz zum Ausweichen. Das Startfeld des Angreifers wird frei, sein Zielfeld nicht.
+            else if (!Grid.Neighbours(defender.Position).Any(c =>
+                         !c.Equals(plan.From) && (UnitAt(c) == null || UnitAt(c) == plan.Attacker)))
+                net -= 2;
+            return net;
+        }
+
+        /// <summary>Würfe und Werte der Gegner kommen nicht ins Protokoll, nur was man sieht.</summary>
+        static bool Hidden(Combatant unit) => unit.Side == Side.Gegner;
+
+        public AttackResult Resolve(AttackPlan plan, CombatDice attackDice, Reaction reaction)
+        {
+            var attacker = plan.Attacker;
+            var defender = plan.Target;
+            if (reaction.Kind != ReactionKind.Nichts && !CanReact(plan, attackDice)) reaction = Reaction.None;
+            if (reaction.Kind == ReactionKind.Parade && !defender.CanParry) reaction = Reaction.None;
+            if (reaction.Kind == ReactionKind.Ausweichen && !defender.CanDodge) reaction = Reaction.None;
+
+            var result = new AttackResult { Reaction = reaction.Kind };
+            result.Attack = Probe.Roll(dice, attacker.AttackValue, plan.Net(attackDice));
+            var blackInProbe = plan.BlackInProbe(attackDice); // vor dem Verbrauch der freien Würfel
+            var defenseNet = reaction.Kind == ReactionKind.Nichts ? 0 : DefenseNet(plan, reaction);
+
+            attacker.Position = plan.From;
+            attacker.PenaltyDice = 0;
+            attacker.FreeDice = 0;
+            var hit = result.Attack.Passed;
+            attacker.Initiative += hit
+                ? CombatRules.ReducedDelay(plan.BaseDelay, attackDice.Yellow)
+                : plan.BaseDelay;
+            var rolls = Hidden(attacker) ? "" : $" {result.Attack}.";
+            Log.Add($"{attacker.Name} attackiert {defender.Name}.{rolls}");
+
+            if (hit) attacker.FreeDice = attackDice.White;
+            else attacker.PenaltyDice = attackDice.Total;
+
+            if (reaction.Kind != ReactionKind.Nichts)
+            {
+                var delay = reaction.Kind == ReactionKind.Ausweichen ? CombatRules.DodgeDelay : defender.Weapon.Delay;
+                var defended = false;
+                // Die Reaktion ist angesagt und kostet Zeit, gewürfelt wird nur bei einem Treffer.
+                if (hit)
+                {
+                    var probe = Probe.Roll(dice, DefenseTarget(defender, reaction.Kind), defenseNet - attackDice.Blue);
+                    result.Defense = probe;
+                    defender.PenaltyDice = 0;
+                    defender.FreeDice = 0;
+                    defended = probe.Passed;
+                    Log.Add(Hidden(defender)
+                        ? $"{defender.Name}: {reaction.Kind} {(defended ? "gelungen" : "misslungen")}."
+                        : $"{defender.Name}: {reaction.Kind}. {probe}.");
+                    if (defended)
+                    {
+                        delay = CombatRules.ReducedDelay(delay, reaction.Dice.Yellow);
+                        defender.FreeDice = reaction.Dice.White;
+                        attacker.PenaltyDice += reaction.Dice.Orange;
+                    }
+                    else
+                    {
+                        defender.PenaltyDice = reaction.Dice.Total;
+                    }
+                    // Orange wirkt nur, wenn der Gegner reagiert.
+                    defender.PenaltyDice += attackDice.Orange;
+                }
+                defender.Initiative += delay;
+                if (defended)
+                {
+                    Log.Add($"{defender.Name} wehrt den Angriff ab.");
+                    return result;
+                }
+            }
+
+            if (!hit)
+            {
+                Log.Add($"{attacker.Name} verfehlt.");
+                return result;
+            }
+
+            result.Hit = true;
+            for (var i = 0; i < attacker.Weapon.DiceCount; i++) result.Damage += dice.Roll(attacker.Weapon.DiceSides);
+            // Schwarze Würfel: das Ergebnis aus der Attacke-Probe übernehmen.
+            for (var i = 0; i < blackInProbe; i++) result.BlackDamage += result.Attack.MalusDice[i];
+            for (var i = blackInProbe; i < attackDice.Black; i++) result.BlackDamage += dice.Roll(6);
+            result.Damage += result.BlackDamage + attacker.Weapon.DamageBonus;
+            result.Wounds = CombatRules.WoundCount(result.Damage, defender.Protection, defender.BodyStrength);
+            defender.Wounds.AddInjuries(Area.Koerper, result.Wounds);
+
+            var black = attackDice.Black > 0 ? $" (davon {result.BlackDamage} durch schwarze Würfel)" : "";
+            // Angreifer und Ziel stehen immer auf verschiedenen Seiten: Gegner zeigen nicht, was sie
+            // würfeln, und auch nicht, was Rüstung und Wunden aus dem Schaden der Helden machen.
+            Log.Add(Hidden(attacker)
+                ? $"{attacker.Name} trifft: {result.Wounds} Wunde(n) bei {defender.Name}."
+                : $"{attacker.Name} trifft {defender.Name}: {result.Damage} Schaden{black}.");
+            if (!defender.Able)
+                Log.Add(defender.Wounds.Exitus ? $"{defender.Name} ist tot." : $"{defender.Name} ist handlungsunfähig.");
+            return result;
+        }
+    }
+}

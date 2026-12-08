@@ -1,0 +1,7 @@
+{
+    "name": "DAO.Rules",
+    "rootNamespace": "DAO.Rules",
+    "references": [],
+    "autoReferenced": true,
+    "noEngineReferences": true
+}
