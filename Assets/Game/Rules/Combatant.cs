@@ -154,7 +154,7 @@ namespace DAO.Rules
         public int FreeDice;                // aus weißen Kampfwürfeln
         public bool Loaded;                 // Schleuder-, Schuss- und Feuerwaffen
         public bool Aimed;                  // Vorteil durch Zielen für den nächsten Schuss
-        public bool MayStep;                // freier Schritt nach Attacke oder Abwehr
+        public bool MayStep;                // freier Schritt nach der Abwehr
 
         public bool Able => !Wounds.Incapacitated;
         public bool IsCreature => FixedAttack.HasValue;

@@ -4,7 +4,7 @@ using NUnit.Framework;
 
 namespace DAO.Rules.Tests
 {
-    /// <summary>Kombinierte Bewegung bei Laden, Ziehen und Zielen und der freie Schritt von 1 m.</summary>
+    /// <summary>Kombinierte Bewegung bei Laden, Ziehen und Zielen und der freie Schritt nach der Abwehr.</summary>
     public class MovementTests
     {
         static Combatant Archer(Cell at) => new Combatant
@@ -86,28 +86,9 @@ namespace DAO.Rules.Tests
         }
 
         [Test]
-        public void AStandingAttackLeavesOneStep()
+        public void TheAttackerNeverStepsAfterwards()
         {
-            var hero = Fighter(new Cell(0, 0), Side.Helden);
-            var foe = Fighter(new Cell(2, 0));
-            // W20 20: daneben.
-            var battle = Field(new FixedDice(20), hero, foe);
-            battle.Resolve(battle.PlanAttack(hero, foe, hero.Position), default, Reaction.None);
-            var after = hero.Initiative;
-
-            Assert.IsTrue(battle.CanStep(hero));
-            Assert.IsFalse(battle.CanStep(foe), "Ohne Abwehr kein Schritt.");
-            battle.Step(hero, new Cell(0, 1));
-
-            Assert.AreEqual(new Cell(0, 1), hero.Position);
-            Assert.AreEqual(after, hero.Initiative, "Der Schritt kostet keine Zeit.");
-            Assert.IsFalse(battle.CanStep(hero), "Nur einer.");
-        }
-
-        [Test]
-        public void MovingBeforeTheAttackUsesUpTheStep()
-        {
-            foreach (var meters in new[] { 1, 2 })
+            foreach (var meters in new[] { 0, 1, 2 })
             {
                 var hero = Fighter(new Cell(0, 0), Side.Helden);
                 var foe = Fighter(new Cell(meters + 2, 0));
@@ -118,7 +99,8 @@ namespace DAO.Rules.Tests
                 battle.Resolve(plan, default, Reaction.None);
 
                 Assert.AreEqual(meters, plan.Meters);
-                Assert.IsFalse(battle.CanStep(hero), $"Nach {meters} m kein Schritt mehr.");
+                Assert.IsFalse(battle.CanStep(hero), $"Nach der Attacke mit {meters} m davor.");
+                Assert.IsFalse(battle.CanStep(foe), "Ohne Abwehr kein Schritt.");
                 Assert.Throws<InvalidOperationException>(() => battle.Step(hero, new Cell(meters, 1)));
             }
         }
@@ -130,11 +112,18 @@ namespace DAO.Rules.Tests
             {
                 var hero = Fighter(new Cell(0, 0), Side.Helden);
                 var foe = Fighter(new Cell(2, 0));
+                // W20 20: daneben. Die angesagte Abwehr zählt trotzdem.
                 var battle = Field(new FixedDice(20), hero, foe);
 
                 battle.Resolve(battle.PlanAttack(foe, hero), default, new Reaction { Kind = kind });
 
                 Assert.AreEqual(kind != ReactionKind.Nichts, battle.CanStep(hero), kind.ToString());
+                if (kind == ReactionKind.Nichts) continue;
+                var after = hero.Initiative;
+                battle.Step(hero, new Cell(0, 1));
+                Assert.AreEqual(new Cell(0, 1), hero.Position);
+                Assert.AreEqual(after, hero.Initiative, "Der Schritt kostet keine Zeit.");
+                Assert.IsFalse(battle.CanStep(hero), "Nur einer.");
             }
         }
 

@@ -158,8 +158,8 @@ namespace DAO.Rules
         }
 
         /// <summary>
-        /// Der freie Schritt: 1 m nach der eigenen Abwehr, oder nach der eigenen Attacke, wenn man
-        /// sich davor nicht bewegt hat. Er kostet keine Zeit. Quelle: aktionen_reaktionen.md
+        /// Der freie Schritt: 1 m nach der eigenen Abwehr, er kostet keine Zeit. Wer angreift, bewegt
+        /// sich nur davor. Das Wiki (aktionen_reaktionen.md) erlaubt den Schritt noch nach der Attacke.
         /// </summary>
         public IEnumerable<Cell> StepCells(Combatant unit) =>
             PathsFor(unit, 1).Keys.Where(c => UnitAt(c) == null);
@@ -306,8 +306,8 @@ namespace DAO.Rules
             if (!CanDefend(plan, reaction.Kind)) reaction = Reaction.None;
 
             ForgetSteps();
-            attacker.MayStep = plan.Meters == 0; // Bewegung vor oder nach der Attacke, nie beides
-            defender.MayStep = reaction.Kind != ReactionKind.Nichts; // bei der Abwehr nur danach
+            // Wer angreift, bewegt sich nur davor, wer abwehrt, nur danach.
+            defender.MayStep = reaction.Kind != ReactionKind.Nichts;
 
             var result = new AttackResult { Reaction = reaction.Kind };
             result.Attack = Probe.Roll(dice, attacker.AttackValue, plan.Net(attackDice));

@@ -79,6 +79,7 @@ Jede Rast verbraucht Zeit und Licht. Wer trödelt, trifft auf wachsame oder neue
 | Kampfwürfel | nach `spielregeln/kampf_bewegung/aktionen_reaktionen.md` |
 | Schwarze Würfel | Ihr Ergebnis aus der Attacke-Probe zählt als Zusatzschaden. |
 | Wände | Kein Angriff durch Wände. Kisten sind niedrig. |
+| Bewegung beim Kämpfen | Angreifer bewegen sich nur vor dem Angriff (volle Reichweite), Verteidiger nur nach der Verteidigung (max. 1 m). Laden, Waffe ziehen und Zielen gehen in der Bewegung. |
 | Eigenständigkeit | Kein Klon von Solasta: eigene Namen, Orte, Figuren und Gestaltung. |
 
 ## 6. Umfang des Vertical Slice
@@ -108,7 +109,7 @@ Dazu ein Anführer der Deserteure (Werte: Soldat mit Arkebuse), mit dem man auch
 - [ ] Licht und Sicht: Lichtstufen, Fackeln, Finsternis, Blendung
 - [ ] Zustände: liegend, geduckt, Bedrängnis, Furcht, Erschöpfung, handlungsunfähig
 - [ ] Magie: Domänen Licht und Feuer, Schaden als Preis, Patzer
-- [ ] Sich orientieren, 1 m Bewegung bei Parade und Sich sammeln
+- [ ] Sich orientieren, 1 m Bewegung beim Sich sammeln
 - [ ] Gegnertypen: Fernkämpfer, Ratten, Ghul mit Anspringen
 - [ ] Balancing mit Simulationen
 

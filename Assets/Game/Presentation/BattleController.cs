@@ -38,7 +38,7 @@ namespace DAO.Game
         Cell? planned;                     // gewähltes Zielfeld vor Angriff, Handlung oder reinem Laufen
         object hovered;
 
-        // Freier Schritt eines Helden nach Attacke oder Abwehr
+        // Freier Schritt eines Helden nach der Abwehr
         Combatant stepping;                // gesetzt, solange auf den Schritt gewartet wird
         Cell? stepTo;                      // gewähltes Feld, leer: stehen bleiben
         bool stepDone;
@@ -369,9 +369,7 @@ namespace DAO.Game
             yield return new WaitForSeconds(0.5f);
 
             if (battle.Winner != null) yield break;
-            // Erst geht, wer abgewehrt hat, dann wer angegriffen hat.
             yield return FreeStep(plan.Target, plan.Attacker, result.Defense.HasValue);
-            yield return FreeStep(plan.Attacker, plan.Target, true);
         }
 
         /// <summary>

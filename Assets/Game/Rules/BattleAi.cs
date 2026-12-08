@@ -80,8 +80,8 @@ namespace DAO.Rules
         }
 
         /// <summary>
-        /// Der freie Schritt: Nahkämpfer suchen gegen den, mit dem sie gerade gekämpft haben, den
-        /// Abstand mit dem günstigsten Kampfbereich, Fernkämpfer gehen aus der Schlagweite.
+        /// Der freie Schritt nach der Abwehr: Nahkämpfer suchen gegen den Angreifer den Abstand mit
+        /// dem günstigsten Kampfbereich, Fernkämpfer gehen aus der Schlagweite.
         /// Null: stehen bleiben.
         /// </summary>
         public static Cell? ChooseStep(Battle battle, Combatant unit, Combatant opponent)

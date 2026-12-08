@@ -201,9 +201,7 @@ namespace DAO.Game
                         : $"{inProbe}W6 aus der Attacke, {dice.Black - inProbe}W6 neu";
                     text += $"\n<color=#A89C88><size=85%>Schwarz: {source}</size></color>";
                 }
-                text += plan.Meters > 0
-                    ? $"\nLäuft vorher {plan.Meters} m, danach kein Schritt"
-                    : "\nDanach ist ein Schritt (1 m) möglich";
+                if (plan.Meters > 0) text += $"\nLäuft vorher {plan.Meters} m";
                 // Ob das Ziel noch reagieren kann, hängt an seiner verdeckten INI.
                 summary.text = text;
             }
